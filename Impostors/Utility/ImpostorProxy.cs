@@ -16,6 +16,14 @@ namespace Impostors
         private const float FACE_EPSILON = 0.0002f;
         private const string DOP_NAME = "Impostor 14-DOP";
         private const string HULL_NAME = "Impostor hull";
+        private const string BOX_NAME = "Impostor box";
+        private const string QUAD_NAME = "Impostor quad";
+
+        /// <summary>
+        /// Object-space z of every quad proxy vertex. The impostor vertex shader recognises it and places the corner, given
+        /// by x and y, on a quad that faces the viewer and covers the baked volume. Must match ImpostorCore.hlsl.
+        /// </summary>
+        public const float BILLBOARD_MARKER = 65536;
         private static readonly float[] HULL_LOW = { -30, 12 };
         private static readonly float[] HULL_MEDIUM = { -30, 10, 25 };
         private static readonly float[] HULL_HIGH = { -60, -30, 0, 6, 12, 20, 32, 50, 70 };
@@ -43,7 +51,9 @@ namespace Impostors
 
             if (points.Count < 4)
             {
-                return Object.Instantiate(definition.Proxy);
+                Mesh copy = Object.Instantiate(definition.Proxy);
+                copy.OptimizeIndexBuffers();
+                return copy;
             }
 
             HullPlanes(detail, out float[] elevations, out int azimuths);
@@ -101,8 +111,41 @@ namespace Impostors
             var mesh = new Mesh { name = HULL_NAME };
             mesh.SetVertices(vertices);
             mesh.SetTriangles(triangles, 0);
+            // Fanned faces leave neighbouring triangles far apart in the index buffer, so most shared vertices miss the
+            // post-transform cache: about 1.3 vertex shader invocations per triangle instead of 0.6.
+            mesh.OptimizeIndexBuffers();
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Builds the axis-aligned box around <paramref name="hull"/>: 12 triangles, drawn in place of the hull when an
+        /// impostor covers only a few pixels. It encloses the hull, so it bounds the captured surface just as conservatively.
+        /// </summary>
+        public static Mesh BuildBox(Mesh hull)
+        {
+            Mesh box = BuildHull(hull.vertices, 0, System.Array.Empty<float>(), 0);
+            box.name = BOX_NAME;
+            return box;
+        }
+
+        /// <summary>
+        /// Builds the quad proxy: four marked corners that the vertex shader turns towards the camera or light. It is
+        /// indexed in both windings, because which one faces the viewer depends on the basis the shader picks; back-face
+        /// culling drops the other pair.
+        /// </summary>
+        public static Mesh BuildQuad()
+        {
+            var mesh = new Mesh { name = QUAD_NAME };
+            mesh.SetVertices(new[]
+            {
+                new Vector3(-1, -1, BILLBOARD_MARKER), new Vector3(1, -1, BILLBOARD_MARKER),
+                new Vector3(1, 1, BILLBOARD_MARKER), new Vector3(-1, 1, BILLBOARD_MARKER),
+            });
+            mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 }, 0, false);
+            // Positions are only markers; entity bounds drive culling.
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one);
             return mesh;
         }
 

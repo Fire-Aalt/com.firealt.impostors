@@ -200,27 +200,6 @@ namespace Impostors
             }
         }
 
-        private void RegisterImpostorLevel(ImpostorDefinition definition, ImpostorLodData profile, BatchID batch,
-            List<RenderLod> lods)
-        {
-            Material impostorMaterial = CreateImpostorMaterial(definition);
-            Mesh proxy = ImpostorProxy.BuildPrototypeHull(definition, HullDetail);
-            proxy.name = definition.name + RUNTIME_PROXY_SUFFIX;
-            proxy.hideFlags = HideFlags.HideAndDontSave;
-            _meshes.Add(proxy);
-            lods.Add(new RenderLod
-            {
-                Batch = batch,
-                FirstPart = _registrations.Count,
-                PartCount = 1,
-                TransitionScreenHeight = 0,
-            });
-
-            bool impostorFades = profile is { MeshLevels: { Length: > 0 } } && profile.MeshLevels[^1].FadeWidth > 0;
-            Material fadeMaterial = impostorFades ? CreateImpostorMaterial(definition, true) : null;
-            RegisterPart(proxy, impostorMaterial, 0, fadeMaterial);
-        }
-
         private Mesh GetOwnedMesh(Mesh source, Dictionary<Mesh, Mesh> owned)
         {
             if (owned.TryGetValue(source, out Mesh mesh))

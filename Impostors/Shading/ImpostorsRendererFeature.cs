@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Impostors.Data;
 using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
@@ -18,6 +19,8 @@ namespace Impostors
         private const string COMPOSITE_SHADER_NAME = "Hidden/Impostors/OffscreenComposite";
         private static readonly int ShadowStrength = Shader.PropertyToID("_ImpostorMainLightShadowStrength");
 
+        private const int MAXIMUM_TRACKED_CAMERAS = 32;
+        private static readonly Dictionary<Camera, bool> PrepassOwners = new();
         private static Camera _cullingCamera;
         private static RenderPipelineAsset _cullingPipeline;
         private static Vector3 _cullingOrigin;
@@ -62,10 +65,19 @@ namespace Impostors
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
         public bool OcclusionCulling;
 
-        [Tooltip("Plane count of the convex hull each impostor is drawn as. Low is about 44 triangles, Medium 84 and High "
-            + "300 for a conifer; each step down covers a few percent more empty pixels. Applies to renderers created "
-            + "afterwards, for example on entering Play Mode.")]
+        [Tooltip("Plane count of the convex hull a large impostor is drawn as. Low is about 44 triangles, Medium 84 and High "
+            + "300 for a conifer; each step down covers a few percent more empty pixels. Changing it rebuilds live renderers.")]
         public ImpostorHullDetail HullDetail = ImpostorHullDetail.Medium;
+
+        [Tooltip("Impostors shorter than this fraction of the screen height draw with a hull one Hull Detail step lower, "
+            + "or a 12-triangle box below Low. Small impostors are limited by triangle count, not shading. 0 disables it.")]
+        [Range(0, .5f)]
+        public float ReducedHullBelow = ImpostorWorldRenderer.DEFAULT_REDUCED_HULL_SCREEN_HEIGHT;
+
+        [Tooltip("Impostors shorter than this fraction of the screen height draw as a single quad facing the camera, which "
+            + "covers a few more empty pixels than a hull but costs four vertices. 0 disables it.")]
+        [Range(0, .5f)]
+        public float QuadBelow = ImpostorWorldRenderer.DEFAULT_QUAD_SCREEN_HEIGHT;
 
         [SerializeField]
         [HideInInspector]
@@ -107,6 +119,40 @@ namespace Impostors
             _cullingPipeline = GraphicsSettings.currentRenderPipeline;
             _cullingOrigin = cameraData.worldSpaceCameraPos;
             _cullingDistance = cameraData.maxShadowDistance;
+            // BRG draws are filtered by material pass when the camera culls, before its passes are added. Ownership is
+            // only known once they are recorded, so this uses the camera's previous frame and stays in URP's prepass
+            // until a frame proved the feature draws impostor depth for it.
+            bool owned = UsesOwnedDepth(cameraData) && PrepassOwners.TryGetValue(cameraData.camera, out bool previous)
+                && previous;
+            ImpostorWorldRenderer.SetUrpPrepassDraws(!owned);
+        }
+
+        /// <summary>Records whether this feature drew impostor depth for a camera, for the camera's next culling.</summary>
+        private static void RecordPrepassOwner(Camera camera, bool owned)
+        {
+            if (!camera)
+            {
+                return;
+            }
+
+            if (PrepassOwners.Count > MAXIMUM_TRACKED_CAMERAS)
+            {
+                var destroyed = new List<Camera>();
+                foreach (Camera key in PrepassOwners.Keys)
+                {
+                    if (!key)
+                    {
+                        destroyed.Add(key);
+                    }
+                }
+
+                foreach (Camera key in destroyed)
+                {
+                    PrepassOwners.Remove(key);
+                }
+            }
+
+            PrepassOwners[camera] = owned;
         }
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
@@ -192,7 +238,35 @@ namespace Impostors
         private void ApplyGlobalSettings()
         {
             ImpostorWorldRenderer.HullDetail = HullDetail;
+            ImpostorWorldRenderer.ReducedHullScreenHeight = ReducedHullBelow;
+            ImpostorWorldRenderer.QuadScreenHeight = QuadBelow;
             ImpostorSpatialCell.TileSize = Mathf.Max(ImpostorSpatialCell.MINIMUM_TILE_SIZE, SpatialCellSize);
+        }
+
+        /// <summary>Applies the settings of the active pipeline's first active Impostors Renderer Feature, if any.</summary>
+        internal static void ApplyActivePipelineSettings()
+        {
+            if (GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset pipeline)
+            {
+                return;
+            }
+
+            foreach (ScriptableRendererData data in pipeline.rendererDataList)
+            {
+                if (!data)
+                {
+                    continue;
+                }
+
+                foreach (ScriptableRendererFeature feature in data.rendererFeatures)
+                {
+                    if (feature is ImpostorsRendererFeature { isActive: true } impostors)
+                    {
+                        impostors.ApplyGlobalSettings();
+                        return;
+                    }
+                }
+            }
         }
 
         /// <summary>Returns the shadow distance of the camera now being culled, or the pipeline's when it is unknown.</summary>
@@ -213,6 +287,8 @@ namespace Impostors
         {
             ImpostorWorldRenderer.SetOffscreenShading(false);
             ImpostorWorldRenderer.SetPrimedStencilBit(0);
+            ImpostorWorldRenderer.SetUrpPrepassDraws(true);
+            PrepassOwners.Clear();
             CoreUtils.Destroy(_composite);
         }
 

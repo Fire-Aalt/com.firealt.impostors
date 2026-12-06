@@ -17,12 +17,20 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Impostors Renderer Feature › Hull Detail** picks the plane set of the hull proxies: Low (about 44 triangles),
   Medium (84, default) or High (300). Medium measured fastest; High's extra triangles cost more than the few percent
   of pixels they save.
+- **Impostors Renderer Feature › Reduced Hull Below** and **Quad Below**: impostors shorter than these fractions
+  of the screen height (defaults 0.06 and 0.02) draw with a hull one detail step lower, then as a single quad that the
+  vertex shader turns towards the camera or light. On the million-tree Valley benchmark this cut impostor GPU time
+  from 161 ms to 41 ms, because 1-2 pixel trees drawn as 84-triangle hulls were bound by triangle setup.
 - Experimental **Depth Bands**: the impostor depth pass draws half-octave distance buckets near to far, each skipping
   quads hidden behind the nearer ones. Off (1) by default; each band adds one depth copy.
 - Experimental **Occlusion Culling**: culls instances hidden behind a coarse farthest-depth map of the Game camera,
   read back asynchronously. Off by default; trees revealed by fast camera motion can appear one to three frames late.
 
 ### Changed
+
+- Impostors leave URP's depth and depth-normals prepasses for cameras whose impostor depth the renderer feature draws
+  itself. They used to be transformed there only to be discarded, which cost as much as the impostor depth pass.
+- Hull proxies are indexed for the vertex cache, which halves their vertex shader invocations.
 
 - Impostors are drawn as a convex hull fitted to all of the prototype's mesh LOD vertices, with planes concentrated
   near the horizon, instead of a camera-facing bounding rectangle. On conifers it covers 55% of the rectangle's
@@ -35,6 +43,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Camera depth buckets span half an octave of distance instead of a full octave, and each bucket is its own draw range.
 
 ### Fixed
+
+- Players drew every impostor with the High hull, and grouped instances with the default spatial cell size, whatever
+  the renderer feature said. The ECS system creates renderers before URP creates the feature, so renderers now read
+  the active pipeline's feature settings themselves, and changing **Hull Detail** rebuilds live renderers.
 
 - The impostor shader no longer keeps per-view state in local arrays. They compiled to indexable temps, which
   Vulkan drivers placed in scratch memory, making every impostor fragment roughly 15 times more expensive in all passes.

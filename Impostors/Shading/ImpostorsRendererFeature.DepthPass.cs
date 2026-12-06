@@ -148,6 +148,9 @@ namespace Impostors
 
                 // Material pass state is read when URP builds its renderer lists, after this camera's passes are recorded.
                 ImpostorWorldRenderer.SetOffscreenShading(OffscreenActive);
+                // While this feature draws impostor depth, URP's prepass would only transform every impostor vertex for
+                // the shader to discard it, a whole extra geometry pass. The camera's next culling leaves impostors out.
+                RecordPrepassOwner(frameData.Get<UniversalCameraData>().camera, Owned != PrepassOwnership.None);
                 ImpostorWorldRenderer.SetPrimedStencilBit(PrimedComposite ? _stencilBit : 0);
 
                 using IUnsafeRenderGraphBuilder builder = graph.AddUnsafePass(PASS_NAME, out HandoffData data);

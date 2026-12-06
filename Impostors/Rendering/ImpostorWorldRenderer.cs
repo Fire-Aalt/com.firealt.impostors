@@ -34,8 +34,6 @@ namespace Impostors
 
         public ulong SceneMask = ulong.MaxValue;
 
-        /// <summary>Set by the Impostors Renderer Feature. Read when a renderer registers its prototypes.</summary>
-        public static ImpostorHullDetail HullDetail { get; set; } = ImpostorHullDetail.High;
         public int Layer;
 
         /// <summary>
@@ -75,6 +73,10 @@ namespace Impostors
             }
 
             ThrowIfDeviceUnsupported();
+            // The ECS system can create renderers before URP creates the renderer feature on the first render, so read
+            // its settings now. Otherwise a player registered hulls and spatial cells with the defaults.
+            ImpostorsRendererFeature.ApplyActivePipelineSettings();
+            RegisterPipelineHooks();
             InitializeEntities(entityWorld);
             _brg = new BatchRendererGroup(new BatchRendererGroupCreateInfo
             {
@@ -325,6 +327,7 @@ namespace Impostors
             _materials.Clear();
             _meshes.Clear();
             _materialBindings.Clear();
+            _proxyLods.Clear();
             if (_lods.IsCreated)
             {
                 _lods.Dispose();

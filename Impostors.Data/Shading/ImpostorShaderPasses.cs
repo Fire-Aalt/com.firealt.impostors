@@ -8,5 +8,10 @@ namespace Impostors.Data
         public const string OFFSCREEN_LIGHT_MODE = "ImpostorForwardOffscreen";
         public const string PREPASS_DEPTH_LIGHT_MODE = "ImpostorDepthOnly";
         public const string PREPASS_DEPTH_NORMALS_LIGHT_MODE = "ImpostorDepthNormals";
+
+        /// <summary>URP's own depth prepasses. Impostors leave them while the renderer feature draws their depth itself.</summary>
+        public const string URP_DEPTH_ONLY_LIGHT_MODE = "DepthOnly";
+
+        public const string URP_DEPTH_NORMALS_LIGHT_MODE = "DepthNormalsOnly";
     }
 }

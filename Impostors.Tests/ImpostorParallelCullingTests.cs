@@ -181,7 +181,8 @@ namespace Impostors.Tests
                 BatchDrawCommand command = output.drawCommands[commandIndex];
                 Assert.That(command.flags, Is.EqualTo(BatchDrawCommandFlags.None));
                 string meshName = brg.GetRegisteredMesh(command.meshID).name;
-                int prototype = Array.FindIndex(data.Definitions, definition => meshName == definition.name + RUNTIME_PROXY);
+                // Each impostor registers a hull, a reduced hull and a quad, all named after the definition's runtime proxy.
+                int prototype = Array.FindIndex(data.Definitions, definition => meshName.StartsWith(definition.name + RUNTIME_PROXY));
                 Assert.That(prototype, Is.GreaterThanOrEqualTo(0));
                 for (int offset = 0; offset < command.visibleCount; offset++)
                 {

@@ -225,6 +225,11 @@ Chunk bounds let culling reject distant groups before testing individual instanc
 A presentation system uploads only changed transforms, so unchanged populations upload nothing.
 
 Burst culling jobs select a mesh LOD or the impostor per instance and per view, including LOD crossfades.
+The impostor itself has three proxy levels, selected the same way by height on screen:
+the convex hull set by **Hull Detail**, a hull one detail step lower below **Reduced Hull Below**,
+and a single camera-facing quad below **Quad Below**.
+Every proxy encloses the captured surface, so switching levels changes cost but not the image.
+Small impostors are limited by triangle count rather than shading.
 Camera and shadow views draw with indirect BRG commands.
 Direct BRG draws split every 256 instances, but indirect draws read the visible list from a buffer of any length.
 The visible lists reach the GPU through a copy of Entities Graphics' `SparseUploader`.

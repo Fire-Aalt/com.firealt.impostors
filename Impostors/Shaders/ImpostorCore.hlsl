@@ -204,6 +204,20 @@ float4 LoadViewRectangle(float frame)
  return rectangle;
 }
 
+// Quad proxy corners carry this object-space z (ImpostorProxy.BILLBOARD_MARKER) and their corner in x and y.
+#define IMPOSTOR_BILLBOARD_MARKER 65536.0
+// Places a quad proxy corner on the rectangle that faces the viewer and covers the baked volume's bounding box. The
+// rectangle lies on the box's nearest extent towards the viewer, so every view ray reaches it before the surface and
+// its depth stays a conservative bound. In perspective the farther part of the box projects smaller than its extent
+// on that plane, so the box's half extents across the view still cover it.
+float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
+ float3 center=(_ProxyBoundsMin.xyz+_ProxyBoundsMax.xyz)*.5,extents=max(_ProxyBoundsMax.xyz-_ProxyBoundsMin.xyz,0)*.5;
+ // Parallel views (orthographic cameras, directional lights) carry their ray direction; the others their origin.
+ float3 toward=dot(directionOS,directionOS)>.5?-directionOS:normalize(originOS-center);
+ float3 right,up;FrameBasis(toward,right,up);
+ float2 halfSize=float2(dot(abs(right),extents),dot(abs(up),extents))*1.01;
+ return center+toward*dot(abs(toward),extents)+right*(corner.x*halfSize.x)+up*(corner.y*halfSize.y);
+}
 Varyings Vert(Attributes v){
  Varyings o=(Varyings)0;UNITY_SETUP_INSTANCE_ID(v);UNITY_TRANSFER_INSTANCE_ID(v,o);UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
  // The proxy is a convex hull drawn as is: its front faces bound the surface from every direction.
@@ -224,11 +238,16 @@ Varyings Vert(Attributes v){
  #else
  direction=normalize(TransformWorldToObjectDir(_LightDirection));o.directionOS=-direction;
  #endif
- o.positionCS=ApplyShadowClamping(o.positionCS);
  #endif
  #ifdef IMPOSTOR_DEBUG_CAPTURE
  direction=normalize(TransformWorldToObjectDir(_BakeDirectionWS));o.directionOS=-direction;
- o.positionCS=mul(_BakeViewProjection,float4(TransformObjectToWorld(v.positionOS),1));
+ #endif
+ [branch]if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){o.positionOS=ImpostorBillboard(v.positionOS.xy,o.originOS,o.directionOS);o.positionCS=TransformObjectToHClip(o.positionOS);}
+ #ifdef IMPOSTOR_SHADOW
+ o.positionCS=ApplyShadowClamping(o.positionCS);
+ #endif
+ #ifdef IMPOSTOR_DEBUG_CAPTURE
+ o.positionCS=mul(_BakeViewProjection,float4(TransformObjectToWorld(o.positionOS),1));
  #endif
  SelectViewFrames(direction,o.frames,o.weights);
  o.detail=1;

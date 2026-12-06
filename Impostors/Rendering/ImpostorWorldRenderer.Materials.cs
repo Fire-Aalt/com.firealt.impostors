@@ -179,6 +179,8 @@ namespace Impostors
             {
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE, NativeFade || !_offscreenShading);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE, !NativeFade);
+                Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_ONLY_LIGHT_MODE, _urpPrepassDraws);
+                Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_NORMALS_LIGHT_MODE, _urpPrepassDraws);
                 // Fading impostors clear the bit, so a nearer crossfading tree is never covered by the composite.
                 Target.SetFloat(ImpostorShaderProperties.StencilRef, NativeFade ? 0 : _primedStencilBit);
                 Target.SetFloat(ImpostorShaderProperties.StencilWriteMask, _primedStencilBit);
