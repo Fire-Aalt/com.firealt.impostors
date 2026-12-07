@@ -196,7 +196,7 @@ namespace Impostors.Tests
 
                 for (int view = 0; view < 3; view++)
                 {
-                    AssertMembership(renderer, outputs[view][0], referencePlanes[view], cameras[view]);
+                    AssertMembership(renderer, outputs[view][0], referencePlanes[view], cameras[view], light);
                 }
 
                 renderer.SetData(null);
@@ -235,7 +235,8 @@ namespace Impostors.Tests
             }
         }
 
-        private static void AssertMembership(ImpostorWorldRenderer renderer, BatchCullingOutputDrawCommands output, Plane[][] frusta, Camera camera)
+        private static void AssertMembership(ImpostorWorldRenderer renderer, BatchCullingOutputDrawCommands output, Plane[][] frusta, Camera camera,
+            bool light = false)
         {
             NativeArray<ArchetypeChunk> chunks = Field<ArchetypeChunk>(renderer, ChunksField);
             var em = renderer.EntityWorld.EntityManager;
@@ -280,6 +281,15 @@ namespace Impostors.Tests
                         }
 
                         int fade = q >= 1 ? 0 : Mathf.Clamp(Mathf.CeilToInt((q - 1 + transition.FadeWidth) / transition.FadeWidth * 127), 1, 126);
+                        if (light && fade != 0)
+                        {
+                            // Shadow views cast a crossfading instance from whichever representation is more opaque.
+                            float opacity = (q - 1 + transition.FadeWidth) / transition.FadeWidth;
+                            expected.Add((opacity >= .5f ? level : level + 1, slots[b].Value, mask, 0));
+                            found = true;
+                            break;
+                        }
+
                         expected.Add((level, slots[b].Value, mask, fade));
                         if (fade != 0)
                         {

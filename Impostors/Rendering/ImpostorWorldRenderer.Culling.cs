@@ -326,6 +326,8 @@ namespace Impostors
                 CullByShadowDistance = float.IsFinite(job.ShadowDistance),
                 ShadowDistanceSquared = job.ShadowDistance * job.ShadowDistance,
                 SplitCount = job.SplitCount,
+                SplitSpheres = ImpostorShadowSplitCuller.Create(context),
+                SingleFadeRepresentation = context.viewType == BatchCullingViewType.Light,
 #if UNITY_EDITOR
                 EntityType = entityManager.GetEntityTypeHandle(),
                 Picking = job.Picking,

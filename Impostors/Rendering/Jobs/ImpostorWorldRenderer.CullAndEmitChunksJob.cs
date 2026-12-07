@@ -52,6 +52,13 @@ namespace Impostors
             public bool CullByShadowDistance;
             public float ShadowDistanceSquared;
             public int SplitCount;
+            /// <summary>Directional shadow views: limits each caster to the cascades it can shadow.</summary>
+            public ImpostorShadowSplitCuller SplitSpheres;
+            /// <summary>
+            /// Shadow views draw a crossfading instance once, with the representation that dominates the fade. Both
+            /// dithered halves would each cost a full caster draw, for a shadow that differs only inside the fade band.
+            /// </summary>
+            public bool SingleFadeRepresentation;
             [ReadOnly] public NativeArray<float> OcclusionDepth;
             public float4x4 OcclusionViewProjection;
             public int2 OcclusionSize;
@@ -248,6 +255,15 @@ namespace Impostors
 
                     LodSelection selected = rows.HasUniformLod ? rows.UniformLod : SelectRowLod(rows, bit);
                     worker.Visible++;
+                    if (selected.Crossfading && SingleFadeRepresentation)
+                    {
+                        selected = new LodSelection
+                        {
+                            Level = selected.HighDetailOpacity >= .5f ? selected.Level : selected.Level + 1,
+                            HighDetailOpacity = 1,
+                        };
+                    }
+
                     if (!selected.Crossfading)
                     {
                         DrawBinKey key = DrawBinKey.Create(selected.Level, rows.Bucket, instanceSplits, OPAQUE);
@@ -281,6 +297,12 @@ namespace Impostors
             /// <summary>Adds the partially covered splits that this row's bounds touch to the fully covered ones.</summary>
             private ushort ClassifyRowSplits(RenderBounds bounds, ushort possible, ushort inside)
             {
+                if (SplitSpheres.Enabled)
+                {
+                    possible &= SplitSpheres.Cull(bounds.Center, bounds.Extents);
+                    inside &= possible;
+                }
+
                 ushort splits = inside;
                 ushort partial = (ushort)(possible & ~inside);
                 for (int split = 0; split < SplitCount; split++)
@@ -388,6 +410,13 @@ namespace Impostors
                     {
                         inside |= flag;
                     }
+                }
+
+                if (SplitSpheres.Enabled)
+                {
+                    possible &= SplitSpheres.Cull(bounds.Center, bounds.Extents);
+                    // Every row of the chunk needs its own sphere test, so none counts as wholly inside a split.
+                    inside = 0;
                 }
             }
 

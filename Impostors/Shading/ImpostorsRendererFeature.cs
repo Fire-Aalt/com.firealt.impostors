@@ -16,6 +16,7 @@ namespace Impostors
     public sealed partial class ImpostorsRendererFeature : ScriptableRendererFeature
     {
         private const float NATIVE_SCALE = .999f;
+        private const float MINIMUM_VISIBILITY_SCALE = .5f;
         private const string COMPOSITE_SHADER_NAME = "Hidden/Impostors/OffscreenComposite";
         private static readonly int ShadowStrength = Shader.PropertyToID("_ImpostorMainLightShadowStrength");
 
@@ -69,6 +70,19 @@ namespace Impostors
             + "hidden behind the nearer bands, at the cost of one depth copy per band. 1 draws all impostors at once.")]
         [Range(1, 8)]
         public int DepthBands = 1;
+
+        [Tooltip("Writes a key per tree next to impostor depth, so the offscreen shade skips the trees that lost each "
+            + "pixel instead of reconstructing them. Costs one 32-bit target at camera resolution. Needs Occluded Depth "
+            + "Rejection, a depth-normals prepass and a Render Scale of at least 0.5.")]
+        public bool VisibilityKeys = true;
+
+        [Tooltip("Distance in meters beyond which camera passes leave out a stable random share of impostors, keeping "
+            + "distance / d of them at distance d. Dense far forests overlap so deeply that most of their impostor cost "
+            + "is spent on fragments that end up hidden or empty; thinning keeps the canopy closed at a fraction of the "
+            + "cost. Thinned trees appear and disappear without a fade as the camera moves, so keep it where trees "
+            + "are only a few pixels tall. Shadows are unaffected. 0 disables it.")]
+        [Min(0)]
+        public float FarThinningDistance;
 
         [Tooltip("Experimental. Culls instances hidden behind the previous frames' depth of the Game camera. Saves every "
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
@@ -227,11 +241,13 @@ namespace Impostors
             }
 
             int stencilBit = 1 << Mathf.Clamp(PrimedStencilBit, 0, 3);
-            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit);
+            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinningDistance);
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {
-                _depthPass.Setup(_handoffPass, _composite, DepthBands, OcclusionCulling ? _occlusionShader : null);
+                // The shade's owner test reads a 2x2 texel footprint, which covers a buffer pixel down to half resolution.
+                _depthPass.Setup(_handoffPass, _composite, DepthBands, OcclusionCulling ? _occlusionShader : null,
+                    VisibilityKeys && offscreen && RenderScale >= MINIMUM_VISIBILITY_SCALE);
                 renderer.EnqueuePass(_depthPass);
             }
 

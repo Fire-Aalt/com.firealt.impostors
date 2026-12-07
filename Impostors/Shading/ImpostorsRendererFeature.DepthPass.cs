@@ -15,6 +15,7 @@ namespace Impostors
         private static readonly int AlphaToMaskAvailable = Shader.PropertyToID("_AlphaToMaskAvailable");
         private static readonly int SceneDepthTest = Shader.PropertyToID("_ImpostorSceneDepthTest");
         private static readonly int DepthPrimed = Shader.PropertyToID("_ImpostorDepthPrimed");
+        private static readonly int Thinning = Shader.PropertyToID("_ImpostorThinning");
 
         private static System.Func<ScriptableRenderer, bool> _useDepthPriming;
         private static bool _useDepthPrimingResolved;
@@ -107,6 +108,7 @@ namespace Impostors
             private bool _ownDepth;
             private bool _offscreen;
             private int _stencilBit;
+            private float _thinningDistance;
 
             public PrepassOwnership Owned { get; private set; }
 
@@ -116,8 +118,9 @@ namespace Impostors
             /// <summary>Whether the offscreen buffer is composited through the primed stencil mask.</summary>
             public bool PrimedComposite { get; private set; }
 
-            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit)
+            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, float thinningDistance)
             {
+                _thinningDistance = Mathf.Max(0, thinningDistance);
                 _ownDepth = ownDepth;
                 _offscreen = offscreen;
                 _stencilBit = stencilBit;
@@ -157,6 +160,8 @@ namespace Impostors
                 data.Owned = Owned != PrepassOwnership.None ? 1 : 0;
                 data.Primed = primed ? 1 : 0;
                 data.AlphaToMask = frameData.Get<UniversalCameraData>().cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0;
+                // Game cameras only: the Scene View and previews always show every tree.
+                data.Thinning = frameData.Get<UniversalCameraData>().cameraType == CameraType.Game ? _thinningDistance : 0;
                 builder.AllowGlobalStateModification(true);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (HandoffData pass, UnsafeGraphContext context) =>
@@ -166,6 +171,7 @@ namespace Impostors
                     // URP sets this only in its draw-objects passes, so prepasses inherit whatever another camera or pass
                     // left. Alpha-clipped prepass draws must clip exactly like the opaque pass, which primed depth requires.
                     context.cmd.SetGlobalFloat(AlphaToMaskAvailable, pass.AlphaToMask);
+                    context.cmd.SetGlobalVector(Thinning, new Vector4(pass.Thinning, 0, 0, 0));
                 });
             }
 
@@ -174,6 +180,7 @@ namespace Impostors
                 public float Owned;
                 public float Primed;
                 public float AlphaToMask;
+                public float Thinning;
             }
         }
 
@@ -195,6 +202,10 @@ namespace Impostors
             private static readonly int OpaqueDepth = Shader.PropertyToID(OPAQUE_DEPTH_NAME);
             private static readonly int CameraDepthTexture = Shader.PropertyToID("_CameraDepthTexture");
             private static readonly int CameraNormalsTexture = Shader.PropertyToID("_CameraNormalsTexture");
+            private const string VISIBILITY_NAME = "_ImpostorVisibility";
+            private static readonly int Visibility = Shader.PropertyToID(VISIBILITY_NAME);
+            private static GlobalKeyword _visibilityKey;
+            private static bool _visibilityKeyCreated;
 
             private const string OCCLUSION_PASS_NAME = "Impostors Occlusion Depth";
             private const string READBACK_PASS_NAME = "Impostors Occlusion Readback";
@@ -208,10 +219,19 @@ namespace Impostors
             private Material _copy;
             private int _bands;
             private ComputeShader _occlusion;
+            private bool _visibilityKeys;
 
-            public void Setup(PrepassHandoffPass handoff, Material copy, int bands, ComputeShader occlusion)
+            /// <param name="visibilityKeys">Whether the offscreen shade may read per-tree keys at native resolution.</param>
+            public void Setup(PrepassHandoffPass handoff, Material copy, int bands, ComputeShader occlusion, bool visibilityKeys)
             {
                 _handoff = handoff;
+                _visibilityKeys = visibilityKeys;
+                if (!_visibilityKeyCreated)
+                {
+                    _visibilityKeyCreated = true;
+                    _visibilityKey = GlobalKeyword.Create(ImpostorShaderKeywords.VISIBILITY_KEY);
+                }
+
                 _copy = copy;
                 _bands = Mathf.Clamp(bands, 1, ImpostorLodSelection.DEPTH_BUCKET_COUNT);
                 _occlusion = occlusion;
@@ -219,6 +239,7 @@ namespace Impostors
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
+                frameData.GetOrCreate<VisibilityFrameData>().Reset();
                 if (_handoff.Owned == PrepassOwnership.None)
                 {
                     return;
@@ -234,6 +255,22 @@ namespace Impostors
                 // In forward paths the normals texture exists only when URP's prepass writes it.
                 TextureHandle normals = resources.cameraNormalsTexture;
                 bool writeNormals = normals.IsValid();
+                // Keys only help the offscreen shade, and share the colour attachments with normals.
+                TextureHandle visibility = TextureHandle.nullHandle;
+                if (_visibilityKeys && writeNormals && _handoff.OffscreenActive && !camera.xr.enabled
+                    && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt, GraphicsFormatUsage.Render))
+                {
+                    TextureDesc keyDescriptor = graph.GetTextureDesc(normals);
+                    keyDescriptor.name = VISIBILITY_NAME;
+                    keyDescriptor.format = GraphicsFormat.R32_UInt;
+                    keyDescriptor.msaaSamples = MSAASamples.None;
+                    keyDescriptor.bindTextureMS = false;
+                    keyDescriptor.clearBuffer = true;
+                    keyDescriptor.clearColor = Color.clear;
+                    keyDescriptor.filterMode = FilterMode.Point;
+                    visibility = graph.CreateTexture(keyDescriptor);
+                    frameData.GetOrCreate<VisibilityFrameData>().Keys = visibility;
+                }
 
                 TextureHandle opaqueDepth = TextureHandle.nullHandle;
                 if (!primed || _bands > 1)
@@ -272,7 +309,7 @@ namespace Impostors
                     }
 
                     AddDrawPass(graph, new RendererListParams(rendering.cullResults, drawing, filtering), depth,
-                        writeNormals ? normals : TextureHandle.nullHandle, bandDepth, band == _bands - 1, !primed);
+                        writeNormals ? normals : TextureHandle.nullHandle, visibility, bandDepth, band == _bands - 1, !primed);
                 }
 
                 if (primed)
@@ -361,12 +398,19 @@ namespace Impostors
             }
 
             private static void AddDrawPass(RenderGraph graph, RendererListParams parameters, TextureHandle depth,
-                TextureHandle normals, TextureHandle opaqueDepth, bool last, bool depthIsTexture)
+                TextureHandle normals, TextureHandle visibility, TextureHandle opaqueDepth, bool last, bool depthIsTexture)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(DRAW_PASS_NAME, out DrawData draw);
                 draw.Renderers = graph.CreateRendererList(parameters);
                 draw.OpaqueDepth = opaqueDepth;
                 draw.Last = last;
+                draw.Keys = visibility.IsValid();
+                if (draw.Keys)
+                {
+                    builder.SetRenderAttachment(visibility, 1);
+                    builder.SetGlobalTextureAfterPass(visibility, Visibility);
+                }
+
                 builder.UseRendererList(draw.Renderers);
                 builder.UseTexture(opaqueDepth);
                 if (normals.IsValid())
@@ -387,7 +431,9 @@ namespace Impostors
                 {
                     RasterCommandBuffer cmd = context.cmd;
                     cmd.SetGlobalTexture(OpaqueDepth, pass.OpaqueDepth);
+                    cmd.SetKeyword(_visibilityKey, pass.Keys);
                     cmd.DrawRendererList(pass.Renderers);
+                    cmd.SetKeyword(_visibilityKey, false);
                     if (pass.Last)
                     {
                         cmd.SetGlobalFloat(OwnsPrepass, 0);
@@ -424,9 +470,18 @@ namespace Impostors
                 public RendererListHandle Renderers;
                 public TextureHandle OpaqueDepth;
                 public bool Last;
+                public bool Keys;
             }
         }
     
+        /// <summary>This camera's per-tree visibility keys, when the depth pass wrote them.</summary>
+        private sealed class VisibilityFrameData : ContextItem
+        {
+            public TextureHandle Keys;
+
+            public override void Reset() => Keys = TextureHandle.nullHandle;
+        }
+
         /// <summary>Ends the window in which forward impostors may test against the camera depth texture or match primed depth.</summary>
         [NoAutoStaticsCleanup]
         private sealed class SceneDepthResetPass : ScriptableRenderPass
@@ -442,6 +497,7 @@ namespace Impostors
                 {
                     context.cmd.SetGlobalFloat(SceneDepthTest, 0);
                     context.cmd.SetGlobalFloat(DepthPrimed, 0);
+                    context.cmd.SetGlobalVector(Thinning, Vector4.zero);
                     DisableInstanceState(CommandBufferHelpers.GetNativeCommandBuffer(context.cmd));
                 });
             }

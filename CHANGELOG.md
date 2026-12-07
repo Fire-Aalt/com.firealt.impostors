@@ -8,6 +8,19 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Impostors Renderer Feature › Visibility Keys**, on by default. The impostor depth pass also writes a 32-bit key
+  per tree (a visibility buffer, after Burns and Hunt 2013), and the offscreen shade skips every 2×2 pixel quad that
+  other trees own entirely, before reconstructing it. Conservative proxies lie in front of the surface, so in dense
+  forests the depth test let most hidden fragments through: on the Valley benchmark's close view the shade ran 22.5M
+  fragments for 1.2M pixels. Only trees at least 6 pixels across claim pixels, and a tree keeps all samples of the
+  pixels it owns, so partly covered samples are never left for hidden trees to fill: the image matches the shade
+  without keys. Shade time fell from 10.0 to 7.5 ms, for 0.3-0.6 ms more in the depth pass. Needs Occluded Depth
+  Rejection, a depth-normals prepass and a Render Scale of at least 0.5.
+- **Impostors Renderer Feature › Far Thinning Distance**, off (0) by default. Beyond it, Game camera passes leave out
+  a stable random share of impostors, keeping distance/d of them at distance d (stochastic simplification of aggregate
+  detail, Cook et al. 2007). Far forests layer so deeply that grazing rays cross the empty corners of dozens of tiny
+  proxies per pixel. At 1200 m the close view's impostor depth and shade passes fall by 1.4 and 0.9 ms while the canopy
+  stays closed; thinned trees pop rather than fade. Shadows are unaffected.
 - **Impostors Renderer Feature › Occluded Depth Rejection**, on by default. When URP's prepass renders straight into
   the camera depth texture, impostor depth and normals are drawn by the feature right after it, and quads hidden
   behind opaque geometry are skipped before reconstruction. Impostors write per-pixel depth, and HLSLcc drops
@@ -30,6 +43,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Main light shadow casters are assigned only to the cascades they can shadow, using the light-space culling spheres
+  like Unity's own shadow culling (Entities Graphics' receiver sphere culler). Plane tests alone put every caster into
+  every cascade. Impostors crossfading with a mesh LOD also cast from a single representation instead of both. On the
+  Valley benchmark's close view the main light shadow pass fell from 13.1 to 7.3 ms.
 - Impostor camera, depth and shadow passes compile with DXC on Vulkan, which keeps their conservative depth output
   (`SV_DepthLessEqual` as SPIR-V `DepthLess`); HLSLcc dropped it, so the GPU shaded every hidden impostor fragment
   before testing its depth. Impostor depth and shading passes also keep their nearest-first draw order instead of

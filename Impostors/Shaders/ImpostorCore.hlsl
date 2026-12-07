@@ -214,6 +214,65 @@ float _ImpostorOwnsPrepass;
 #if defined(IMPOSTOR_PREPASS_TEST)
 TEXTURE2D_X_FLOAT(_ImpostorOpaqueDepth);
 #endif
+// A per-tree key, hashed from the instance's world position. The feature's depth pass writes it next to the depth of
+// the visible surface (a visibility buffer, Burns and Hunt 2013), so the offscreen shade can skip a tree's pixels where
+// another surface won without reconstructing it first. The proxy's rasterized depth cannot do that: it lies in front of
+// the surface, so in dense forests most hidden fragments still pass the depth test and were fully reconstructed.
+// The top bit of a stored key marks a winner drawn large enough that its proxy covers every sample near the texel. The
+// proxy of a tree a few pixels across covers only some of a buffer pixel's samples, and trees behind fill the others.
+// At 6 pixels of bounding diameter the close and high Valley views matched shading without keys.
+#define IMPOSTOR_VISIBILITY_LARGE 0x80000000u
+#define IMPOSTOR_VISIBILITY_LARGE_PIXELS 6
+// The tree's projected diameter in pixels of the current target.
+float ImpostorProjectedDiameter(){
+ float4x4 m=GetObjectToWorldMatrix();
+ float radius=_CaptureRadius*length(float3(m[0][0],m[1][0],m[2][0]));
+ if(unity_OrthoParams.w>.5)return radius*_ScaledScreenParams.y/max(unity_OrthoParams.y,1e-6);
+ float3 center=mul(m,float4(_CaptureCenter.xyz,1)).xyz;
+ return radius*abs(UNITY_MATRIX_P[1][1])*_ScaledScreenParams.y/max(distance(center,_WorldSpaceCameraPos),1e-3);
+}
+uint ImpostorVisibilityKey(){
+ float4x4 m=GetObjectToWorldMatrix();
+ uint key=asuint(m[0][3])*747796405u^asuint(m[1][3])*2891336453u^asuint(m[2][3])*3266489917u;
+ key^=key>>16;key*=2246822519u;key^=key>>13;
+ // Zero is the cleared value, which no tree owns.
+ return (key|1u)&~IMPOSTOR_VISIBILITY_LARGE;
+}
+#if defined(IMPOSTOR_PREPASS_TEST) && defined(_IMPOSTOR_VISIBILITY_KEY)
+#define IMPOSTOR_VISIBILITY_OUTPUT ,out uint visibility:SV_Target1
+#else
+#define IMPOSTOR_VISIBILITY_OUTPUT
+#endif
+#if defined(IMPOSTOR_OFFSCREEN_SHADE)
+Texture2D<uint> _ImpostorVisibility;
+// Set while _ImpostorVisibility holds this frame's keys at native resolution.
+float _ImpostorVisibilityTest;
+// xy: native pixels per buffer pixel; zw: the largest native texel coordinate.
+float4 _ImpostorVisibilityParams;
+#define IMPOSTOR_VISIBILITY_EXACT 0
+#define IMPOSTOR_VISIBILITY_OWNER 1
+#define IMPOSTOR_VISIBILITY_HIDDEN 2
+// Classifies a buffer pixel by the native keys under it. A buffer pixel covers at most two native texels per axis while
+// Render Scale is at least 0.5, so the 2x2 texels around its centre see every key its samples can land on.
+//   EXACT:  a texel shows no impostor (sky, ground, a mesh) or a small one. Its samples may belong to any tree behind,
+//           so the tree keeps the exact depth test after reconstruction. Tiny trees fill each other's gaps there.
+//   OWNER:  every texel shows a large impostor and this tree won one of them. The pixel lies inside closed canopy.
+//   HIDDEN: every texel shows another large impostor. The tree is skipped before reconstruction.
+uint ImpostorVisibilityState(float4 positionCS){
+ float2 native=positionCS.xy*_ImpostorVisibilityParams.xy-.5;
+ int2 base=(int2)floor(native),limit=(int2)_ImpostorVisibilityParams.zw;
+ int2 low=clamp(base,0,limit),high=clamp(base+1,0,limit);
+ uint4 keys=uint4(_ImpostorVisibility.Load(int3(low,0)),_ImpostorVisibility.Load(int3(high.x,low.y,0)),
+  _ImpostorVisibility.Load(int3(low.x,high.y,0)),_ImpostorVisibility.Load(int3(high,0)));
+ if(any((keys&IMPOSTOR_VISIBILITY_LARGE)==0))return IMPOSTOR_VISIBILITY_EXACT;
+ return any((keys&~IMPOSTOR_VISIBILITY_LARGE)==ImpostorVisibilityKey())?IMPOSTOR_VISIBILITY_OWNER:IMPOSTOR_VISIBILITY_HIDDEN;
+}
+// Whole quads only, like ImpostorQuadHidden, which keeps the derivatives of surviving lanes valid.
+bool ImpostorQuadHiddenByOthers(uint state){
+ float hidden=state==IMPOSTOR_VISIBILITY_HIDDEN?1:0;
+ return hidden>.5&&ddx_fine(hidden)==0&&ddy_fine(hidden)==0&&ddx_fine(ddy_fine(hidden))==0;
+}
+#endif
 
 // 1 keeps full parallax and frame blending, 0 is the cheapest representation.
 // Driven by the tree's projected diameter at the camera's resolution, so the
@@ -313,8 +372,30 @@ float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
  float2 halfSize=float2(dot(abs(right),extents),dot(abs(up),extents))*1.01;
  return center+toward*dot(abs(toward),extents)+right*(corner.x*halfSize.x)+up*(corner.y*halfSize.y);
 }
+#if !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS)
+#define IMPOSTOR_THINNING
+// x: distance at which far trees start thinning out, 0 when off. Set by the renderer feature around camera passes.
+float4 _ImpostorThinning;
+// Stochastic simplification of aggregate detail (Cook, Halstead, Planck and Ryu 2007): beyond the distance, a stable
+// random subset of trees is left out, keeping a share of distance/d at distance d. Far forests are layered so deeply
+// that every pixel ray crosses the empty corners of dozens of tiny proxies, and each such fragment pays for a full
+// reconstruction before its alpha test fails. Thinning the layers removes most of that work while the canopy stays
+// closed. Shadow casters are never thinned.
+bool ImpostorThinnedOut(){
+ [branch]if(_ImpostorThinning.x<=0)return false;
+ float4x4 m=GetObjectToWorldMatrix();float3 origin=float3(m[0][3],m[1][3],m[2][3]);
+ float keep=_ImpostorThinning.x/max(distance(origin,_WorldSpaceCameraPos),1e-3);
+ uint hash=asuint(origin.x)*2654435761u^asuint(origin.z)*2246822519u^asuint(origin.y)*3266489917u;
+ hash^=hash>>15;hash*=2246822519u;hash^=hash>>13;
+ return (hash&0xffffu)*(1.0/65536)>=keep;
+}
+#endif
 Varyings Vert(Attributes v){
  Varyings o=(Varyings)0;UNITY_SETUP_INSTANCE_ID(v);UNITY_TRANSFER_INSTANCE_ID(v,o);UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+ #if defined(IMPOSTOR_THINNING)
+ // Every vertex of a thinned tree lands on one point, so its triangles are culled before rasterization.
+ [branch]if(ImpostorThinnedOut())return o;
+ #endif
  #if defined(DOTS_INSTANCING_ON)
  o.dotsInstance=GetDOTSInstanceIndex()|((uint)GetDOTSInstanceCrossfadeSnorm8()<<24);
  #endif
@@ -582,11 +663,14 @@ uint ImpostorSampleMask(float coverage,float2 pixel){
 #else
 #define IMPOSTOR_DEPTH SV_DepthGreaterEqual
 #endif
-void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH IMPOSTOR_COVERAGE_OUTPUT){
+void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH IMPOSTOR_COVERAGE_OUTPUT IMPOSTOR_VISIBILITY_OUTPUT){
  #if defined(IMPOSTOR_COVERAGE_MASK)
  coverageMask=~0u;
  #endif
  ImpostorSetupFragmentInstance(v);UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
+ #if defined(IMPOSTOR_PREPASS_TEST) && defined(_IMPOSTOR_VISIBILITY_KEY)
+ visibility=ImpostorVisibilityKey()|(ImpostorProjectedDiameter()>=IMPOSTOR_VISIBILITY_LARGE_PIXELS?IMPOSTOR_VISIBILITY_LARGE:0);
+ #endif
  #if defined(IMPOSTOR_URP_PREPASS)
  [branch]if(_ImpostorOwnsPrepass>.5){color=0;depth=v.positionCS.z;discard;return;}
  #endif
@@ -596,6 +680,13 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  bool primed=_ImpostorDepthPrimed>.5;
  #else
  bool primed=false;
+ #endif
+ #if defined(IMPOSTOR_OFFSCREEN_SHADE)
+ uint visibilityState=IMPOSTOR_VISIBILITY_EXACT;
+ [branch]if(_ImpostorVisibilityTest>.5){
+  visibilityState=ImpostorVisibilityState(v.positionCS);
+  if(ImpostorQuadHiddenByOthers(visibilityState)){color=0;depth=v.positionCS.z;discard;return;}
+ }
  #endif
  [branch]if(_ImpostorSceneDepthTest>.5||primed){
   sceneDepth=ImpostorSceneDepth(v.positionCS);
@@ -617,6 +708,11 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  LODFadeCrossFade(v.positionCS);
  #endif
  half outputCoverage=h.outputCoverage;
+ #if defined(IMPOSTOR_OFFSCREEN_SHADE)
+ // Inside closed canopy the trees skipped as hidden would have filled the samples a partly covering winner leaves, so
+ // the winners take every sample instead. Otherwise the background showed through dense forests as a fine pattern.
+ if(visibilityState==IMPOSTOR_VISIBILITY_OWNER)outputCoverage=1;
+ #endif
  float3 ws=TransformObjectToWorld(h.positionOS);
  #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_DEPTH_ONLY)
  float3 normal=ImpostorObjectToWorldNormal(h.normalOS);

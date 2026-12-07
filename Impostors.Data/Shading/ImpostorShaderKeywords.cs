@@ -9,6 +9,9 @@ namespace Impostors.Data
         public const string SUBSURFACE = "_IMPOSTOR_SUBSURFACE";
         public const string NO_ADDITIONAL_LIGHTS = "_IMPOSTOR_NO_ADDITIONAL_LIGHTS";
 
+        /// <summary>Enabled by the renderer feature while its depth pass also writes per-tree visibility keys.</summary>
+        public const string VISIBILITY_KEY = "_IMPOSTOR_VISIBILITY_KEY";
+
         /// <summary>Set on full-hull materials: large impostors pass view state through vertex outputs.</summary>
         public const string VERTEX_VIEW = "_IMPOSTOR_VERTEX_VIEW";
         public const string SPECULAR_HIGHLIGHTS_OFF = "_SPECULARHIGHLIGHTS_OFF";

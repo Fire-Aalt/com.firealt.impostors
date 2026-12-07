@@ -245,11 +245,19 @@ Impostors therefore receive Forward+ additional lights, cookies, reflection prob
 like the meshes.
 Mixed lighting, shadowmasks, APV and lightmaps are not supported.
 
+With **Render Scale** below 1, impostors are shaded into a smaller antialiased buffer and composited.
+The feature's depth pass then also writes a key per tree (**Visibility Keys**).
+The shade skips pixels that other trees own before reconstructing them, so hidden trees cost almost nothing to shade.
+**Far Thinning Distance** leaves out a stable random share of far trees in Game camera passes.
+It is off by default because thinned trees pop instead of fading.
+
 ### Shadows
 
 Inside the realtime shadow distance, impostors cast and receive regular URP shadows.
 Towards the end of that distance, sunlight visibility fades from the realtime shadow map to the baked visibility volume.
 Distant impostors keep self-shadowing without shadow-map cost.
+Each caster is drawn only into the cascades whose receivers it can shadow.
+An impostor crossfading with a mesh LOD casts from one of the two representations.
 Only direct sunlight uses baked visibility. Ambient, reflections, emission and other lights are unaffected.
 
 For a smooth transition, finish the mesh-to-impostor fade before realtime shadows fade out.
