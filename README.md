@@ -250,6 +250,8 @@ The feature's depth pass then also writes a key per tree (**Visibility Keys**).
 The shade skips pixels that other trees own before reconstructing them, so hidden trees cost almost nothing to shade.
 **Far Thinning Distance** leaves out a stable random share of far trees in Game camera passes.
 It is off by default because thinned trees pop instead of fading.
+Thinning starts no closer than **Far Thinning Height Scale** times the camera's height above a tree (10 by default).
+Seen from above, a canopy is only a few trees deep, so views from high up keep every tree.
 
 ### Shadows
 

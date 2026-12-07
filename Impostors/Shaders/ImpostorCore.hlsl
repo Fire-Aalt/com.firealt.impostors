@@ -374,17 +374,21 @@ float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
 }
 #if !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS)
 #define IMPOSTOR_THINNING
-// x: distance at which far trees start thinning out, 0 when off. Set by the renderer feature around camera passes.
+// x: distance at which far trees start thinning out, 0 when off. y: the start moves out to at least y times the camera's
+// height above the tree. Set by the renderer feature around camera passes.
 float4 _ImpostorThinning;
 // Stochastic simplification of aggregate detail (Cook, Halstead, Planck and Ryu 2007): beyond the distance, a stable
 // random subset of trees is left out, keeping a share of distance/d at distance d. Far forests are layered so deeply
 // that every pixel ray crosses the empty corners of dozens of tiny proxies, and each such fragment pays for a full
 // reconstruction before its alpha test fails. Thinning the layers removes most of that work while the canopy stays
-// closed. Shadow casters are never thinned.
+// closed. That holds only where rays graze the canopy: the number of trees a ray crosses grows with 1/sin(elevation)
+// = d/h, so the start scales with the camera height h and views from above, a few trees deep, keep every tree.
+// Shadow casters are never thinned.
 bool ImpostorThinnedOut(){
  [branch]if(_ImpostorThinning.x<=0)return false;
  float4x4 m=GetObjectToWorldMatrix();float3 origin=float3(m[0][3],m[1][3],m[2][3]);
- float keep=_ImpostorThinning.x/max(distance(origin,_WorldSpaceCameraPos),1e-3);
+ float start=max(_ImpostorThinning.x,_ImpostorThinning.y*abs(_WorldSpaceCameraPos.y-origin.y));
+ float keep=start/max(distance(origin,_WorldSpaceCameraPos),1e-3);
  uint hash=asuint(origin.x)*2654435761u^asuint(origin.z)*2246822519u^asuint(origin.y)*3266489917u;
  hash^=hash>>15;hash*=2246822519u;hash^=hash>>13;
  return (hash&0xffffu)*(1.0/65536)>=keep;

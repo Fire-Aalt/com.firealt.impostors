@@ -84,6 +84,12 @@ namespace Impostors
         [Min(0)]
         public float FarThinningDistance;
 
+        [Tooltip("Thinning starts no closer than this many times the camera's height above a tree. A ray that grazes the "
+            + "canopy crosses dozens of trees, so leaving some out keeps it closed; seen from above, the canopy is only a "
+            + "few trees deep and thinning would open holes. 0 thins by distance alone.")]
+        [Min(0)]
+        public float FarThinningHeightScale = 10;
+
         [Tooltip("Experimental. Culls instances hidden behind the previous frames' depth of the Game camera. Saves every "
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
         public bool OcclusionCulling;
@@ -241,7 +247,7 @@ namespace Impostors
             }
 
             int stencilBit = 1 << Mathf.Clamp(PrimedStencilBit, 0, 3);
-            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinningDistance);
+            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinningDistance, FarThinningHeightScale);
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {

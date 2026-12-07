@@ -21,6 +21,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   detail, Cook et al. 2007). Far forests layer so deeply that grazing rays cross the empty corners of dozens of tiny
   proxies per pixel. At 1200 m the close view's impostor depth and shade passes fall by 1.4 and 0.9 ms while the canopy
   stays closed; thinned trees pop rather than fade. Shadows are unaffected.
+- **Impostors Renderer Feature › Far Thinning Height Scale**, 10 by default. Thinning starts no closer than this many
+  times the camera's height above a tree. The trees a ray crosses grow with 1/sin(elevation), so only grazing views
+  hide the gaps. Thinning by distance alone turned the Valley benchmark's high view into see-through speckle; with the
+  height scale, that view renders identically to no thinning, while the close view keeps the full saving.
 - **Impostors Renderer Feature › Occluded Depth Rejection**, on by default. When URP's prepass renders straight into
   the camera depth texture, impostor depth and normals are drawn by the feature right after it, and quads hidden
   behind opaque geometry are skipped before reconstruction. Impostors write per-pixel depth, and HLSLcc drops

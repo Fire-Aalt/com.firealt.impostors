@@ -109,6 +109,7 @@ namespace Impostors
             private bool _offscreen;
             private int _stencilBit;
             private float _thinningDistance;
+            private float _thinningHeightScale;
 
             public PrepassOwnership Owned { get; private set; }
 
@@ -118,9 +119,11 @@ namespace Impostors
             /// <summary>Whether the offscreen buffer is composited through the primed stencil mask.</summary>
             public bool PrimedComposite { get; private set; }
 
-            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, float thinningDistance)
+            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, float thinningDistance,
+                float thinningHeightScale)
             {
                 _thinningDistance = Mathf.Max(0, thinningDistance);
+                _thinningHeightScale = Mathf.Max(0, thinningHeightScale);
                 _ownDepth = ownDepth;
                 _offscreen = offscreen;
                 _stencilBit = stencilBit;
@@ -162,6 +165,7 @@ namespace Impostors
                 data.AlphaToMask = frameData.Get<UniversalCameraData>().cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0;
                 // Game cameras only: the Scene View and previews always show every tree.
                 data.Thinning = frameData.Get<UniversalCameraData>().cameraType == CameraType.Game ? _thinningDistance : 0;
+                data.ThinningHeightScale = _thinningHeightScale;
                 builder.AllowGlobalStateModification(true);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (HandoffData pass, UnsafeGraphContext context) =>
@@ -171,7 +175,7 @@ namespace Impostors
                     // URP sets this only in its draw-objects passes, so prepasses inherit whatever another camera or pass
                     // left. Alpha-clipped prepass draws must clip exactly like the opaque pass, which primed depth requires.
                     context.cmd.SetGlobalFloat(AlphaToMaskAvailable, pass.AlphaToMask);
-                    context.cmd.SetGlobalVector(Thinning, new Vector4(pass.Thinning, 0, 0, 0));
+                    context.cmd.SetGlobalVector(Thinning, new Vector4(pass.Thinning, pass.ThinningHeightScale, 0, 0));
                 });
             }
 
@@ -181,6 +185,7 @@ namespace Impostors
                 public float Primed;
                 public float AlphaToMask;
                 public float Thinning;
+                public float ThinningHeightScale;
             }
         }
 
