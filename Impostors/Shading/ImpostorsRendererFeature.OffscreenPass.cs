@@ -34,8 +34,7 @@ namespace Impostors
             private static readonly int ImpostorSize = Shader.PropertyToID("_ImpostorSize");
             private static readonly int ImpostorSharpness = Shader.PropertyToID("_ImpostorSharpness");
             private static readonly int CompositeAlphaToMask = Shader.PropertyToID("_ImpostorCompositeAlphaToMask");
-            private static readonly int CompositeSrcBlend = Shader.PropertyToID("_ImpostorCompositeSrcBlend");
-            private static readonly int CompositeDstBlend = Shader.PropertyToID("_ImpostorCompositeDstBlend");
+            private static readonly int CompositeFullOnly = Shader.PropertyToID("_ImpostorCompositeFullOnly");
 
             private PrepassHandoffPass _handoff;
             private float _scale;
@@ -63,6 +62,9 @@ namespace Impostors
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
+                // Cleared first, so the silhouette pass never composites a buffer this camera did not shade.
+                OffscreenFrameData shared = frameData.GetOrCreate<OffscreenFrameData>();
+                shared.Reset();
                 if (!_handoff.OffscreenActive)
                 {
                     return;
@@ -84,7 +86,16 @@ namespace Impostors
                 var filtering = new FilteringSettings(RenderQueueRange.opaque);
                 var parameters = new RendererListParams(rendering.cullResults, drawing, filtering);
                 AddShadePass(graph, parameters, native, width, height, color, depth, resources.cameraDepthTexture.IsValid());
-                AddCompositePass(graph, resources, width, height, color, depth, _handoff.PrimedComposite);
+                bool primed = _handoff.PrimedComposite;
+                bool targetMsaa = graph.GetTextureDesc(resources.activeColorTexture).msaaSamples != MSAASamples.None;
+                AddCompositePass(graph, resources, width, height, color, depth, primed, targetMsaa);
+                if (!primed && !targetMsaa)
+                {
+                    shared.Pending = true;
+                    shared.Color = color;
+                    shared.Depth = depth;
+                    shared.Size = new Vector4(width, height, 0, 0);
+                }
             }
 
             private void CreateTargets(RenderGraph graph, RenderTextureDescriptor native, int width, int height,
@@ -138,7 +149,7 @@ namespace Impostors
             }
 
             private void AddCompositePass(RenderGraph graph, UniversalResourceData resources, int width, int height,
-                TextureHandle color, TextureHandle depth, bool primed)
+                TextureHandle color, TextureHandle depth, bool primed, bool targetMsaa)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(COMPOSITE_PASS_NAME, out CompositeData data);
                 data.Color = color;
@@ -147,8 +158,7 @@ namespace Impostors
                 data.Sharpness = _sharpness;
                 data.Material = _composite;
                 data.ShaderPass = primed ? PRIMED_COMPOSITE_SHADER_PASS : COMPOSITE_SHADER_PASS;
-                // The buffer resolves over a cleared target, so its colour is premultiplied by coverage.
-                data.TargetMsaa = graph.GetTextureDesc(resources.activeColorTexture).msaaSamples != MSAASamples.None;
+                data.TargetMsaa = targetMsaa;
                 data.StencilRef = primed ? _stencilBit : 0;
                 builder.UseTexture(color);
                 builder.UseTexture(depth);
@@ -173,9 +183,10 @@ namespace Impostors
                     pass.Material.SetVector(ImpostorSize, pass.Size);
                     pass.Material.SetFloat(ImpostorSharpness, pass.Sharpness);
                     pass.Material.SetFloat(ImpostorShaderProperties.StencilRef, pass.StencilRef);
+                    // An MSAA camera target turns coverage into samples. A single-sample target would only dither
+                    // alpha-to-coverage, so this pass draws its fully covered pixels and SilhouettePass blends the rest.
                     pass.Material.SetFloat(CompositeAlphaToMask, pass.TargetMsaa ? 1 : 0);
-                    pass.Material.SetFloat(CompositeSrcBlend, (float)BlendMode.One);
-                    pass.Material.SetFloat(CompositeDstBlend, (float)(pass.TargetMsaa ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha));
+                    pass.Material.SetFloat(CompositeFullOnly, pass.TargetMsaa ? 0 : 1);
                     Blitter.BlitTexture(context.cmd, new Vector4(1, 1, 0, 0), pass.Material, pass.ShaderPass);
                 });
             }
@@ -209,6 +220,91 @@ namespace Impostors
                 public int ShaderPass;
                 public float StencilRef;
                 public bool TargetMsaa;
+            }
+        }
+
+        /// <summary>This camera's offscreen buffer, when its silhouette pixels still need compositing.</summary>
+        private sealed class OffscreenFrameData : ContextItem
+        {
+            public bool Pending;
+            public TextureHandle Color;
+            public TextureHandle Depth;
+            public Vector4 Size;
+
+            public override void Reset()
+            {
+                Pending = false;
+                Color = TextureHandle.nullHandle;
+                Depth = TextureHandle.nullHandle;
+                Size = Vector4.zero;
+            }
+        }
+
+        /// <summary>
+        /// Blends the partly covered pixels of the offscreen buffer over a single-sample camera target after the skybox.
+        /// Composited with the opaques, their depth kept the skybox out, so what the trees left uncovered showed the
+        /// camera's clear colour. Fully covered pixels stay with the opaques, where After Opaque ambient occlusion reaches
+        /// them.
+        /// </summary>
+        [NoAutoStaticsCleanup]
+        private sealed class SilhouettePass : ScriptableRenderPass
+        {
+            private const string PASS_NAME = "Impostors Offscreen Silhouettes";
+            private const int SHADER_PASS = 3;
+
+            private static readonly int ImpostorColor = Shader.PropertyToID("_ImpostorColor");
+            private static readonly int ImpostorDepth = Shader.PropertyToID("_ImpostorDepth");
+            private static readonly int ImpostorSize = Shader.PropertyToID("_ImpostorSize");
+
+            private Material _composite;
+
+            public void Setup(Material composite)
+            {
+                _composite = composite;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
+            {
+                if (!frameData.Contains<OffscreenFrameData>())
+                {
+                    return;
+                }
+
+                OffscreenFrameData shared = frameData.Get<OffscreenFrameData>();
+                if (!shared.Pending)
+                {
+                    return;
+                }
+
+                var resources = frameData.Get<UniversalResourceData>();
+                using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(PASS_NAME, out PassData data);
+                data.Color = shared.Color;
+                data.Depth = shared.Depth;
+                data.Size = shared.Size;
+                data.Material = _composite;
+                shared.Reset();
+                builder.UseTexture(data.Color);
+                builder.UseTexture(data.Depth);
+                builder.SetRenderAttachment(resources.activeColorTexture, 0);
+                builder.SetRenderAttachmentDepth(resources.activeDepthTexture);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (PassData pass, RasterGraphContext context) =>
+                {
+                    // Same buffer and settings as the composite with the opaques; the material keeps its sharpness and
+                    // sample count keyword.
+                    pass.Material.SetTexture(ImpostorColor, pass.Color);
+                    pass.Material.SetTexture(ImpostorDepth, pass.Depth);
+                    pass.Material.SetVector(ImpostorSize, pass.Size);
+                    Blitter.BlitTexture(context.cmd, new Vector4(1, 1, 0, 0), pass.Material, SHADER_PASS);
+                });
+            }
+
+            private sealed class PassData
+            {
+                public TextureHandle Color;
+                public TextureHandle Depth;
+                public Vector4 Size;
+                public Material Material;
             }
         }
     }

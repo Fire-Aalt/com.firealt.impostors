@@ -67,6 +67,18 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   targets and gives overlapping trees the same samples, so impostors looked see-through. Depth passes now clip, the
   offscreen composite blends premultiplied on single-sample camera targets, and the colour passes write their own
   per-instance decorrelated `SV_Coverage` mask instead of `AlphaToMask On`.
+- Forests of trees one or two pixels tall kept only about half their canopy and looked see-through in every pass,
+  shadows included. Their alpha came from the 2×2 and 1×1 mips, which cannot hold a partial silhouette at a 0.5 cutoff;
+  coverage, and the depth it is tested with, now read no coarser mip than one where a frame spans 16 texels. On the
+  Valley benchmark seen from 6 km the native-resolution forest went from 54% to 16% sky, against 17.5% up close.
+- With **Render Scale** below 1 on a single-sample camera, the uncovered part of silhouette pixels showed the camera's
+  clear colour instead of the sky, which streaked distant forests grey. The composite wrote their depth before URP drew
+  the skybox. Fully covered pixels are still composited with the opaques; silhouette pixels now blend in a second pass
+  after the skybox. On MSAA camera targets the composite also no longer darkens silhouettes by applying coverage twice.
+- With **Buffer MSAA**, distant trees lost more coverage the more samples the buffer had. Sharpened coverage spread
+  across `fwidth`, which reaches 2 on one-pixel trees, and pixels whose centre missed a tiny proxy dropped the samples
+  it covered. The coverage ramp is now limited, and such pixels aim their view ray at the centroid of their covered
+  samples (not on Metal, GLES or WebGPU).
 - Players drew every impostor with the High hull, and grouped instances with the default spatial cell size, whatever
   the renderer feature said. The ECS system creates renderers before URP creates the feature, so renderers now read
   the active pipeline's feature settings themselves, and changing **Hull Detail** rebuilds live renderers.

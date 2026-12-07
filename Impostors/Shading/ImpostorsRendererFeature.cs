@@ -95,6 +95,7 @@ namespace Impostors
         private GlobalKeyword _noAdditionalLights;
         private Material _composite;
         private OffscreenPass _offscreenPass;
+        private SilhouettePass _silhouettePass;
         private PrepassHandoffPass _handoffPass;
         private DepthPass _depthPass;
         private SceneDepthResetPass _resetPass;
@@ -128,6 +129,11 @@ namespace Impostors
             _offscreenPass = new OffscreenPass
             {
                 renderPassEvent = RenderPassEvent.AfterRenderingOpaques,
+                requiresIntermediateTexture = true,
+            };
+            _silhouettePass = new SilhouettePass
+            {
+                renderPassEvent = RenderPassEvent.AfterRenderingSkybox,
                 requiresIntermediateTexture = true,
             };
         }
@@ -234,6 +240,8 @@ namespace Impostors
                 WarnIfAfterAmbientOcclusion();
                 _offscreenPass.Setup(_handoffPass, RenderScale, Sharpness, (int)BufferMsaa, _composite, stencilBit);
                 renderer.EnqueuePass(_offscreenPass);
+                _silhouettePass.Setup(_composite);
+                renderer.EnqueuePass(_silhouettePass);
             }
 
             renderer.EnqueuePass(_resetPass);

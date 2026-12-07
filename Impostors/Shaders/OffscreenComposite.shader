@@ -4,8 +4,6 @@ Shader "Hidden/Impostors/OffscreenComposite"
     {
         [HideInInspector] _ImpostorStencilRef("Stencil reference", Float) = 0
         [HideInInspector] _ImpostorCompositeAlphaToMask("Composite alpha to coverage", Float) = 1
-        [HideInInspector] _ImpostorCompositeSrcBlend("Composite source blend", Float) = 1
-        [HideInInspector] _ImpostorCompositeDstBlend("Composite destination blend", Float) = 0
     }
     SubShader
     {
@@ -33,6 +31,11 @@ Shader "Hidden/Impostors/OffscreenComposite"
             #endif
             float4 _ImpostorSize;
             float _ImpostorSharpness;
+            // Set on single-sample camera targets: the Composite pass then only draws fully covered pixels.
+            float _ImpostorCompositeFullOnly;
+
+            // Coverage from at least this is a fully covered pixel; below it a silhouette pixel.
+            #define IMPOSTOR_FULL_COVERAGE .999
 
             // Texels further than this behind the nearest one belong to another tree and must not bleed into it.
             // Grows with distance, where neighbouring texels are usually separate trees that should still blend.
@@ -105,18 +108,25 @@ Shader "Hidden/Impostors/OffscreenComposite"
                 return NearestSample(texel, covered);
             }
 
+            // The buffer resolves MSAA over a cleared target, so a partly covered texel holds its colour times coverage.
+            float3 SurfaceColor(int2 texel, float covered)
+            {
+                return _ImpostorColor.Load(int3(texel, 0)).rgb / max(covered, 1.0 / IMPOSTOR_BUFFER_SAMPLES);
+            }
+
             // A neighbour on another tree or on empty space stands in as the unsharpened colour,
             // so sharpening cannot ring across silhouettes.
             float3 SameSurface(int2 texel, int2 limit, float nearestEye, float3 fallback)
             {
                 texel = clamp(texel, int2(0, 0), limit);
-                float neighbour = NearestSample(texel, 0);
+                float covered;
+                float neighbour = NearestSample(texel, covered);
                 if (!IsCovered(neighbour) || abs(EyeDepth(neighbour) - nearestEye) > IMPOSTOR_COMPOSITE_DEPTH_TOLERANCE)
                 {
                     return fallback;
                 }
 
-                return _ImpostorColor.Load(int3(texel, 0)).rgb;
+                return SurfaceColor(texel, covered);
             }
 
             // Robust contrast-adaptive sharpening: the lobe is limited so no channel can overshoot its neighbours.
@@ -135,45 +145,27 @@ Shader "Hidden/Impostors/OffscreenComposite"
                 return (lobe * (north + south + west + east) + color) / (4 * lobe + 1);
             }
 
-        ENDHLSL
-
-        Pass
-        {
-            Name "Composite"
-            ZTest LEqual
-            ZWrite On
-            Cull Off
-            ColorMask RGB
-            // An MSAA camera target turns coverage into samples. A single-sample target blends it instead: there the GPU
-            // would only dither alpha-to-coverage, which drew distant forests as a checkerboard of trees and sky.
-            AlphaToMask [_ImpostorCompositeAlphaToMask]
-            Blend [_ImpostorCompositeSrcBlend] [_ImpostorCompositeDstBlend]
-
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment Frag
-            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA2 _IMPOSTOR_BUFFER_MSAA4 _IMPOSTOR_BUFFER_MSAA8
-
-            float4 Frag(Varyings input, out float depth : SV_Depth) : SV_Target
+            // Upsampled surface colour, unpremultiplied, with the coverage and depth of the buffer at this pixel.
+            float3 CompositeColor(Varyings input, out float coverage, out float depth)
             {
                 float2 position = input.texcoord * _ImpostorSize.xy - .5;
                 float2 base = floor(position);
                 float2 f = position - base;
                 float weights[4] = { (1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y };
                 int2 limit = (int2)_ImpostorSize.xy - 1;
-                float coverage = 0;
+                coverage = 0;
                 float nearest = 0;
                 bool any = false;
                 float depths[4];
+                float covers[4];
                 int2 texels[4];
                 for (int i = 0; i < 4; i++)
                 {
                     texels[i] = clamp((int2)base + Offsets[i], int2(0, 0), limit);
-                    float texelCoverage;
-                    depths[i] = NearestSample(texels[i], texelCoverage);
+                    depths[i] = NearestSample(texels[i], covers[i]);
                     if (IsCovered(depths[i]))
                     {
-                        coverage += weights[i] * texelCoverage;
+                        coverage += weights[i] * covers[i];
                         if (!any || IsNearer(depths[i], nearest))
                         {
                             nearest = depths[i];
@@ -187,7 +179,10 @@ Shader "Hidden/Impostors/OffscreenComposite"
                     discard;
                 }
 
+                coverage = saturate(coverage);
                 float nearestEye = EyeDepth(nearest);
+                // Texels hold colour times their coverage. Weighting by coverage and dividing it out again gives the
+                // surface colour, which neither darkens silhouettes nor lets empty samples pull it towards black.
                 float3 color = 0;
                 float total = 0;
                 for (int i = 0; i < 4; i++)
@@ -195,7 +190,7 @@ Shader "Hidden/Impostors/OffscreenComposite"
                     if (IsCovered(depths[i]) && EyeDepth(depths[i]) - nearestEye <= IMPOSTOR_COMPOSITE_DEPTH_TOLERANCE)
                     {
                         color += _ImpostorColor.Load(int3(texels[i], 0)).rgb * weights[i];
-                        total += weights[i];
+                        total += weights[i] * covers[i];
                     }
                 }
 
@@ -206,7 +201,37 @@ Shader "Hidden/Impostors/OffscreenComposite"
                     color = Sharpen(color, (int2)floor(position + .5), limit, nearestEye);
                 }
 
-                return float4(color, saturate(coverage));
+                return color;
+            }
+
+        ENDHLSL
+
+        Pass
+        {
+            // Fully covered pixels, composited where URP's opaques are. On an MSAA camera target this pass draws every
+            // pixel and turns coverage into samples; the skybox then fills the samples it left.
+            Name "Composite"
+            ZTest LEqual
+            ZWrite On
+            Cull Off
+            ColorMask RGB
+            AlphaToMask [_ImpostorCompositeAlphaToMask]
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragFull
+            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA2 _IMPOSTOR_BUFFER_MSAA4 _IMPOSTOR_BUFFER_MSAA8
+
+            float4 FragFull(Varyings input, out float depth : SV_Depth) : SV_Target
+            {
+                float coverage;
+                float3 color = CompositeColor(input, coverage, depth);
+                if (_ImpostorCompositeFullOnly > .5 && coverage < IMPOSTOR_FULL_COVERAGE)
+                {
+                    discard;
+                }
+
+                return float4(color, coverage);
             }
             ENDHLSL
         }
@@ -249,13 +274,7 @@ Shader "Hidden/Impostors/OffscreenComposite"
             #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA2 _IMPOSTOR_BUFFER_MSAA4 _IMPOSTOR_BUFFER_MSAA8
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
-            // The buffer resolves MSAA over a cleared target, so a partly covered texel holds its colour times coverage.
-            // The stencil already defines the silhouette here, so take the surface colour itself.
-            float3 SurfaceColor(int2 texel, float covered)
-            {
-                return _ImpostorColor.Load(int3(texel, 0)).rgb / max(covered, 1.0 / IMPOSTOR_BUFFER_SAMPLES);
-            }
-
+            // The stencil already defines the silhouette here, so take the surface colour itself (SurfaceColor).
             // A pixel the stencil marks must always get a colour: the skybox will not fill it behind impostor depth.
             float3 NearestCovered(int2 base, int2 limit, float nativeEye, int from, int to, out bool found)
             {
@@ -326,6 +345,36 @@ Shader "Hidden/Impostors/OffscreenComposite"
                 }
 
                 return float4(color, 1);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            // Silhouette pixels of single-sample camera targets, blended after the skybox. Composited with the opaques,
+            // their depth kept the skybox out and the camera's clear colour showed through what the trees left
+            // uncovered, which streaked distant forests with grey or the background colour.
+            Name "CompositePartial"
+            ZTest LEqual
+            ZWrite On
+            Cull Off
+            ColorMask RGB
+            Blend One OneMinusSrcAlpha
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragPartial
+            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA2 _IMPOSTOR_BUFFER_MSAA4 _IMPOSTOR_BUFFER_MSAA8
+
+            float4 FragPartial(Varyings input, out float depth : SV_Depth) : SV_Target
+            {
+                float coverage;
+                float3 color = CompositeColor(input, coverage, depth);
+                if (coverage >= IMPOSTOR_FULL_COVERAGE)
+                {
+                    discard;
+                }
+
+                return float4(color * coverage, coverage);
             }
             ENDHLSL
         }

@@ -378,7 +378,18 @@ float3 geometricNormalOS;half metallic,specularWorkflow;
 // Per-view state lives in this struct and the views are expanded by hand: arrays indexed in loops with
 // conditional writes compile to indexable temps, which HLSLcc turns into function-scope arrays that NVIDIA
 // keeps in per-thread scratch memory. That made every fragment several times more expensive.
-struct ImpostorView{float frame,weight;float2 uv,uvDx,uvDy,corrected;float3 right,up;float4 rect;float denominator,time;half4 color;float hitTime,valid;};
+struct ImpostorView{float frame,weight;float2 uv,uvDx,uvDy,corrected;float3 right,up;float4 rect;float denominator,time;half4 color;float hitTime,valid,coverageScale;};
+// The baker keeps each mip's alpha-test coverage, but a frame only a few texels across cannot hold a partial silhouette:
+// at a 0.5 cutoff its 2x2 and 1x1 levels round a 40% tree down to nothing, so forests of one or two pixel trees lost
+// close to half their canopy and turned see-through. Coverage reads stop at the mip where a frame still spans this
+// many texels. A smaller tree then point-samples its silhouette instead of averaging it away, which keeps the forest's
+// coverage right on average. Shading attributes keep the full mip chain.
+#define IMPOSTOR_COVERAGE_TEXELS 16
+float ImpostorCoverageGradientScale(float2 uvDx,float2 uvDy){
+ uint width,height,elements;_BaseArray.GetDimensions(width,height,elements);
+ float footprint=max(length(uvDx),length(uvDy))*width;
+ return min(1,width/(IMPOSTOR_COVERAGE_TEXELS*max(footprint,1e-6)));
+}
 ImpostorView PrepareView(float frame,float weight,float4 rect,float3 origin,float3 ray){
  ImpostorView view=(ImpostorView)0;view.frame=frame;view.weight=weight;view.rect=rect;
  float3 d=HemiDecode(float2(fmod(frame,_Frames),floor(frame/_Frames))/(_Frames-1));FrameBasis(d,view.right,view.up);
@@ -387,13 +398,27 @@ ImpostorView PrepareView(float frame,float weight,float4 rect,float3 origin,floa
  float3 p=origin+ray*view.time-_CaptureCenter.xyz;
  view.uv=(float2(dot(p,view.right),dot(p,view.up))/(_CaptureRadius*2)+.5)*rect.xy+rect.zw;
  view.uvDx=ddx(view.uv);view.uvDy=ddy(view.uv);
+ view.coverageScale=ImpostorCoverageGradientScale(view.uvDx,view.uvDy);
  return view;
 }
+#if defined(IMPOSTOR_COVERAGE_MASK)
+// Like URP's SharpenAlphaStrict, coverage ramps across fwidth(alpha) around the cutoff. A tree a pixel or two wide
+// point-samples its silhouette, so alpha jumps between 0 and 1 within a quad and fwidth reaches 2: an opaque pixel
+// then kept only three quarters of its samples, and distant forests faded towards the sky as MSAA rose. The ramp is
+// limited to half the distance from the cutoff to 0 or 1, so noisy alpha stays close to the alpha test's coverage while
+// smooth silhouettes still get their antialiased edge.
+half ImpostorSharpenCoverage(half alpha,half cutoff){
+ half ramp=clamp(fwidth(alpha),.0001,max(min(cutoff,1-cutoff),.0001));
+ return saturate((alpha-cutoff)/ramp+.5);
+}
+#endif
 void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,inout Hit h,inout float nearestHit){
  // A frame with exactly zero barycentric weight cannot affect coverage,
  // attributes or depth. Derivatives were taken above the branch, so skip its reads.
  [branch]if(view.weight<=0)return;
- float depth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,view.uv,view.frame,view.uvDx*.5,view.uvDy*.5).r;
+ // Depth and colour share the coverage mip limit, so a silhouette and its depth come from the same level.
+ float2 coverageDx=view.uvDx*view.coverageScale,coverageDy=view.uvDy*view.coverageScale;
+ float depth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,view.uv,view.frame,coverageDx*.5,coverageDy*.5).r;
  // At zero detail the first depth read doubles as the surface depth and parallax is skipped.
  float2 uv=view.uv;float surfaceDepth=depth;
  [branch]if(detail>0){
@@ -403,9 +428,9 @@ void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,in
   uv=lerp(uv,corrected,detail);
   // Depth at the corrected colour sample reconstructs that surface, rather than
   // the unrelated texel used to calculate the single UV correction.
-  surfaceDepth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,uv,view.frame,view.uvDx*.5,view.uvDy*.5).r;
+  surfaceDepth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,uv,view.frame,coverageDx*.5,coverageDy*.5).r;
  }
- view.color=SAMPLE_TEXTURE2D_ARRAY_GRAD(_BaseArray,sampler_BaseArray,uv,view.frame,view.uvDx,view.uvDy);
+ view.color=SAMPLE_TEXTURE2D_ARRAY_GRAD(_BaseArray,sampler_BaseArray,uv,view.frame,coverageDx,coverageDy);
  view.valid=all(uv>=_Border)&&all(uv<=1-_Border)&&depth>0.00002&&surfaceDepth>0.00002?1:0;
  view.hitTime=view.time+((surfaceDepth*2-1)*_CaptureRadius)/view.denominator;
  view.corrected=uv;
@@ -441,11 +466,24 @@ void AccumulateView(ImpostorView view,float surfaceFocus,float nearestHit,float 
  #endif
  distance+=view.hitTime*w;weight+=w;
 }
-Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
- float3 origin=iv.originOS,rayDirection=iv.directionOS;
- float3 ray=normalize(positionOS-origin);
- if(dot(rayDirection,rayDirection)>.5){ray=rayDirection;origin=positionOS-ray*(_CaptureRadius*4);}
- float2 proxyInterval=IntersectProxyVolume(origin,ray);
+// The view ray through a proxy point and its interval inside the baked volume.
+float2 ImpostorViewRay(float3 positionOS,ImpostorInstanceView iv,out float3 origin,out float3 ray){
+ origin=iv.originOS;ray=normalize(positionOS-origin);
+ if(dot(iv.directionOS,iv.directionOS)>.5){ray=iv.directionOS;origin=positionOS-ray*(_CaptureRadius*4);}
+ return IntersectProxyVolume(origin,ray);
+}
+Hit Reconstruct(float3 positionOS,float3 centroidOS,ImpostorInstanceView iv){
+ float3 origin,ray;
+ float2 proxyInterval=ImpostorViewRay(positionOS,iv,origin,ray);
+ #if defined(IMPOSTOR_COVERAGE_MASK)
+ // On an MSAA target a proxy only one or two pixels wide covers some samples of pixels whose centre lies outside it.
+ // Their centre ray misses the volume, so those samples were dropped, while pixels with their centre inside keep only
+ // their covered samples: tiny trees lost a large share of their coverage, more with every doubling of MSAA. Such a
+ // pixel aims its ray at the centroid of its covered samples instead.
+ [branch]if(IsAlphaToMaskAvailable()&&proxyInterval.y<=max(proxyInterval.x,0)){
+  positionOS=centroidOS;proxyInterval=ImpostorViewRay(positionOS,iv,origin,ray);
+ }
+ #endif
  positionOS=origin+ray*max(proxyInterval.x,0);
  Hit h=(Hit)0;float weight=0;float distance=0;float nearestHit=1e20;
  ImpostorView view0=PrepareView(iv.frames.x,iv.weights.x,iv.rect0,origin,ray);
@@ -462,7 +500,7 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  // cover the same samples, so a dense forest stayed see-through. Colour passes on MSAA targets instead keep sharpened
  // coverage and write it as a sample mask decorrelated per tree (ImpostorSampleMask).
  #if defined(IMPOSTOR_COVERAGE_MASK)
- [branch]if(IsAlphaToMaskAvailable()){h.outputCoverage=SharpenAlphaStrict(h.coverage,_Cutoff);clip(h.outputCoverage-.0001);}
+ [branch]if(IsAlphaToMaskAvailable()){h.outputCoverage=ImpostorSharpenCoverage(h.coverage,_Cutoff);clip(h.outputCoverage-.0001);}
  else{clip(h.coverage-_Cutoff);h.outputCoverage=1;}
  #else
  clip(h.coverage-_Cutoff);h.outputCoverage=1;
@@ -568,7 +606,13 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  [branch]if(ImpostorQuadHidden(LOAD_TEXTURE2D_X(_ImpostorOpaqueDepth,uint2(v.positionCS.xy)).r,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
  #endif
  ImpostorInstanceView iv=ImpostorGetView(v);
- Hit h=Reconstruct(v.positionOS,iv);
+ // Evaluated outside the branches that use it, in uniform control flow.
+ #if defined(SHADER_API_METAL) || defined(SHADER_API_GLES3) || defined(SHADER_API_WEBGPU)
+ float3 centroidOS=v.positionOS;
+ #else
+ float3 centroidOS=EvaluateAttributeCentroid(v.positionOS);
+ #endif
+ Hit h=Reconstruct(v.positionOS,centroidOS,iv);
  #if defined(LOD_FADE_CROSSFADE)
  LODFadeCrossFade(v.positionCS);
  #endif
