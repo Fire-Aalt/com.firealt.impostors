@@ -62,21 +62,21 @@ Shader "Impostors/Hemi Octahedral" {
  Tags {"RenderPipeline"="UniversalPipeline" "Queue"="AlphaTest" "RenderType"="TransparentCutout"}
  Cull Back ZWrite On
  Pass {
- AlphaToMask On
+ AlphaToMask Off
  Name "ForwardLit" Tags{"LightMode"="UniversalForwardOnly"}
  HLSLPROGRAM
  #include_with_pragmas "ImpostorForwardPass.hlsl"
  ENDHLSL
  }
  Pass {
- AlphaToMask On
+ AlphaToMask Off
  Name "ForwardOffscreen" Tags{"LightMode"="ImpostorForwardOffscreen"}
  HLSLPROGRAM
  #define IMPOSTOR_OFFSCREEN_SHADE
  #include_with_pragmas "ImpostorForwardPass.hlsl"
  ENDHLSL
  }
- Pass {AlphaToMask On Name "DepthOnly" Tags{"LightMode"="DepthOnly"} ColorMask R
+ Pass {AlphaToMask Off Name "DepthOnly" Tags{"LightMode"="DepthOnly"} ColorMask R
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
@@ -94,7 +94,7 @@ Shader "Impostors/Hemi Octahedral" {
  #include "ImpostorCore.hlsl"
  ENDHLSL
  }
- Pass {AlphaToMask On Name "DepthNormals" Tags{"LightMode"="DepthNormalsOnly"}
+ Pass {AlphaToMask Off Name "DepthNormals" Tags{"LightMode"="DepthNormalsOnly"}
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
@@ -113,7 +113,7 @@ Shader "Impostors/Hemi Octahedral" {
  #include "ImpostorCore.hlsl"
  ENDHLSL
  }
- Pass {AlphaToMask On Name "ImpostorDepthOnly" Tags{"LightMode"="ImpostorDepthOnly"} ColorMask R
+ Pass {AlphaToMask Off Name "ImpostorDepthOnly" Tags{"LightMode"="ImpostorDepthOnly"} ColorMask R
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
@@ -130,7 +130,7 @@ Shader "Impostors/Hemi Octahedral" {
  #include "ImpostorCore.hlsl"
  ENDHLSL
  }
- Pass {AlphaToMask On Name "ImpostorDepthNormals" Tags{"LightMode"="ImpostorDepthNormals"}
+ Pass {AlphaToMask Off Name "ImpostorDepthNormals" Tags{"LightMode"="ImpostorDepthNormals"}
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0

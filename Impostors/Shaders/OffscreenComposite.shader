@@ -3,6 +3,9 @@ Shader "Hidden/Impostors/OffscreenComposite"
     Properties
     {
         [HideInInspector] _ImpostorStencilRef("Stencil reference", Float) = 0
+        [HideInInspector] _ImpostorCompositeAlphaToMask("Composite alpha to coverage", Float) = 1
+        [HideInInspector] _ImpostorCompositeSrcBlend("Composite source blend", Float) = 1
+        [HideInInspector] _ImpostorCompositeDstBlend("Composite destination blend", Float) = 0
     }
     SubShader
     {
@@ -141,7 +144,10 @@ Shader "Hidden/Impostors/OffscreenComposite"
             ZWrite On
             Cull Off
             ColorMask RGB
-            AlphaToMask On
+            // An MSAA camera target turns coverage into samples. A single-sample target blends it instead: there the GPU
+            // would only dither alpha-to-coverage, which drew distant forests as a checkerboard of trees and sky.
+            AlphaToMask [_ImpostorCompositeAlphaToMask]
+            Blend [_ImpostorCompositeSrcBlend] [_ImpostorCompositeDstBlend]
 
             HLSLPROGRAM
             #pragma vertex Vert

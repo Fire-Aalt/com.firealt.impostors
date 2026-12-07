@@ -77,6 +77,7 @@ float3 ImpostorObjectToWorldNormal(float3 normalOS){return normalize(mul((float3
 float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(p.y));float t=saturate(-n.z);n.xy+=float2(n.x>=0?-t:t,n.y>=0?-t:t);return normalize(n);}
 #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEPTH_ONLY) && !defined(IMPOSTOR_NORMALS)
 #define IMPOSTOR_FORWARD_SELF_SHADOW
+#define IMPOSTOR_COVERAGE_MASK
 #include "ImpostorSelfShadowProjection.hlsl"
 #endif
 // Picking and selection render into tiny targets, where a size-based detail level would be meaningless.
@@ -456,10 +457,15 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  float tolerance=max(_CaptureRadius*.08,(length(ddx(positionOS))+length(ddy(positionOS)))*2);
  // Resolve coverage before fetching surface attributes. Explicit gradients and
  // the depth tolerance are already available for every quad lane before clip.
- #if defined(IMPOSTOR_DEBUG_CAPTURE) || defined(IMPOSTOR_SHADOW) || defined(SCENEPICKINGPASS) || defined(SCENESELECTIONPASS)
- clip(h.coverage-_Cutoff);h.outputCoverage=1;
+ // Single-sample targets clip at the cutoff. Hardware alpha-to-coverage is off: on a single-sample target GPUs dither
+ // by alpha, which drew distant forests as a checkerboard, and on MSAA targets overlapping trees of similar alpha all
+ // cover the same samples, so a dense forest stayed see-through. Colour passes on MSAA targets instead keep sharpened
+ // coverage and write it as a sample mask decorrelated per tree (ImpostorSampleMask).
+ #if defined(IMPOSTOR_COVERAGE_MASK)
+ [branch]if(IsAlphaToMaskAvailable()){h.outputCoverage=SharpenAlphaStrict(h.coverage,_Cutoff);clip(h.outputCoverage-.0001);}
+ else{clip(h.coverage-_Cutoff);h.outputCoverage=1;}
  #else
- h.outputCoverage=AlphaClip(h.coverage,_Cutoff);
+ clip(h.coverage-_Cutoff);h.outputCoverage=1;
  #endif
  // Keep helper lanes alive through UV and coverage derivatives. Discarding
  // proxy misses earlier makes alpha-to-coverage unstable at small tree edges.
@@ -517,12 +523,31 @@ half3 ImpostorSubsurface(InputData data,SurfaceData surface,half3 albedo){
  return min(albedo*_SubsurfaceScatteringTint.rgb*transmitted,HALF_MAX);
 }
 #endif
+#if defined(IMPOSTOR_COVERAGE_MASK)
+#define IMPOSTOR_COVERAGE_OUTPUT ,out uint coverageMask:SV_Coverage
+// Covers round(coverage * 8) of eight sample bits as one run, rotated by a hash of the tree and pixel. Any target with
+// up to eight samples gets about the right share, and trees overlapping in a pixel fill different samples.
+uint ImpostorSampleMask(float coverage,float2 pixel){
+ uint run=(uint)round(saturate(coverage)*8);
+ uint bits=(1u<<run)-1u;
+ float3 originWS=TransformObjectToWorld(float3(0,0,0));
+ uint seed=asuint(originWS.x)*747796405u^asuint(originWS.z)*2891336453u^((uint)pixel.x*73856093u)^((uint)pixel.y*19349663u);
+ seed^=seed>>16;seed*=2246822519u;seed^=seed>>13;
+ uint rotation=seed&7u;
+ return ((bits<<rotation)|(bits>>((8u-rotation)&7u)))&255u;
+}
+#else
+#define IMPOSTOR_COVERAGE_OUTPUT
+#endif
 #if UNITY_REVERSED_Z
 #define IMPOSTOR_DEPTH SV_DepthLessEqual
 #else
 #define IMPOSTOR_DEPTH SV_DepthGreaterEqual
 #endif
-void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
+void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH IMPOSTOR_COVERAGE_OUTPUT){
+ #if defined(IMPOSTOR_COVERAGE_MASK)
+ coverageMask=~0u;
+ #endif
  ImpostorSetupFragmentInstance(v);UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
  #if defined(IMPOSTOR_URP_PREPASS)
  [branch]if(_ImpostorOwnsPrepass>.5){color=0;depth=v.positionCS.z;discard;return;}
@@ -664,7 +689,10 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
  surface.emission+=ImpostorSubsurface(data,surface,h.albedo);
  #endif
  color=UniversalFragmentPBR(data,surface,true,UseSpecularHighlights(),false,false,true,false,UseEnvironmentReflections());
- color.a=outputCoverage;
+ color.a=1;
+ #if defined(IMPOSTOR_COVERAGE_MASK)
+ if(IsAlphaToMaskAvailable())coverageMask=ImpostorSampleMask(outputCoverage,v.positionCS.xy);
+ #endif
  color.rgb=BlendDistanceFog(color.rgb,ImpostorFogPosition(cs));
  #endif
 }

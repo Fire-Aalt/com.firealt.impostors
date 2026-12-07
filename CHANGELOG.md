@@ -63,6 +63,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Distant forests no longer render as a sky-coloured checkerboard. Hardware alpha-to-coverage dithers on single-sample
+  targets and gives overlapping trees the same samples, so impostors looked see-through. Depth passes now clip, the
+  offscreen composite blends premultiplied on single-sample camera targets, and the colour passes write their own
+  per-instance decorrelated `SV_Coverage` mask instead of `AlphaToMask On`.
 - Players drew every impostor with the High hull, and grouped instances with the default spatial cell size, whatever
   the renderer feature said. The ECS system creates renderers before URP creates the feature, so renderers now read
   the active pipeline's feature settings themselves, and changing **Hull Detail** rebuilds live renderers.

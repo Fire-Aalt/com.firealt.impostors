@@ -33,6 +33,9 @@ namespace Impostors
             private static readonly int ImpostorDepth = Shader.PropertyToID("_ImpostorDepth");
             private static readonly int ImpostorSize = Shader.PropertyToID("_ImpostorSize");
             private static readonly int ImpostorSharpness = Shader.PropertyToID("_ImpostorSharpness");
+            private static readonly int CompositeAlphaToMask = Shader.PropertyToID("_ImpostorCompositeAlphaToMask");
+            private static readonly int CompositeSrcBlend = Shader.PropertyToID("_ImpostorCompositeSrcBlend");
+            private static readonly int CompositeDstBlend = Shader.PropertyToID("_ImpostorCompositeDstBlend");
 
             private PrepassHandoffPass _handoff;
             private float _scale;
@@ -144,6 +147,8 @@ namespace Impostors
                 data.Sharpness = _sharpness;
                 data.Material = _composite;
                 data.ShaderPass = primed ? PRIMED_COMPOSITE_SHADER_PASS : COMPOSITE_SHADER_PASS;
+                // The buffer resolves over a cleared target, so its colour is premultiplied by coverage.
+                data.TargetMsaa = graph.GetTextureDesc(resources.activeColorTexture).msaaSamples != MSAASamples.None;
                 data.StencilRef = primed ? _stencilBit : 0;
                 builder.UseTexture(color);
                 builder.UseTexture(depth);
@@ -168,6 +173,9 @@ namespace Impostors
                     pass.Material.SetVector(ImpostorSize, pass.Size);
                     pass.Material.SetFloat(ImpostorSharpness, pass.Sharpness);
                     pass.Material.SetFloat(ImpostorShaderProperties.StencilRef, pass.StencilRef);
+                    pass.Material.SetFloat(CompositeAlphaToMask, pass.TargetMsaa ? 1 : 0);
+                    pass.Material.SetFloat(CompositeSrcBlend, (float)BlendMode.One);
+                    pass.Material.SetFloat(CompositeDstBlend, (float)(pass.TargetMsaa ? BlendMode.Zero : BlendMode.OneMinusSrcAlpha));
                     Blitter.BlitTexture(context.cmd, new Vector4(1, 1, 0, 0), pass.Material, pass.ShaderPass);
                 });
             }
@@ -200,6 +208,7 @@ namespace Impostors
                 public Material Material;
                 public int ShaderPass;
                 public float StencilRef;
+                public bool TargetMsaa;
             }
         }
     }
