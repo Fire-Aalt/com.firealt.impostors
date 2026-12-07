@@ -18,10 +18,9 @@ namespace Impostors
             private const string COMPOSITE_PASS_NAME = "Impostors Offscreen Composite";
             private const string COLOR_NAME = "_ImpostorOffscreenColor";
             private const string DEPTH_NAME = "_ImpostorOffscreenDepth";
-            private const string BUFFER_MSAA_KEYWORD = "_IMPOSTOR_BUFFER_MSAA";
-
-            // Matches the composite shader's Texture2DMS sample count.
-            private const int MSAA_SAMPLES = 4;
+            // Selects the composite shader's Texture2DMS sample count.
+            private static readonly string[] BufferMsaaKeywords =
+                { "_IMPOSTOR_BUFFER_MSAA2", "_IMPOSTOR_BUFFER_MSAA4", "_IMPOSTOR_BUFFER_MSAA8" };
 
             private const int COMPOSITE_SHADER_PASS = 0;
             private const int PRIMED_COMPOSITE_SHADER_PASS = 2;
@@ -38,19 +37,22 @@ namespace Impostors
             private PrepassHandoffPass _handoff;
             private float _scale;
             private float _sharpness;
-            private bool _msaa;
+            private int _samples;
             private int _stencilBit;
             private Material _composite;
 
-            public void Setup(PrepassHandoffPass handoff, float scale, float sharpness, bool msaa, Material composite,
+            public void Setup(PrepassHandoffPass handoff, float scale, float sharpness, int samples, Material composite,
                 int stencilBit)
             {
                 _handoff = handoff;
                 _stencilBit = stencilBit;
                 _scale = scale;
                 _sharpness = sharpness;
-                _msaa = msaa;
-                CoreUtils.SetKeyword(composite, BUFFER_MSAA_KEYWORD, msaa);
+                _samples = SupportedSamples(samples);
+                for (int i = 0; i < BufferMsaaKeywords.Length; i++)
+                {
+                    CoreUtils.SetKeyword(composite, BufferMsaaKeywords[i], _samples == 2 << i);
+                }
                 // URP then guarantees scene depth by this pass's event, from its prepass or an early copy.
                 ConfigureInput(ScriptableRenderPassInput.Depth);
                 _composite = composite;
@@ -86,7 +88,7 @@ namespace Impostors
                 RenderTextureDescriptor colorDescriptor = native;
                 colorDescriptor.width = width;
                 colorDescriptor.height = height;
-                colorDescriptor.msaaSamples = _msaa ? MSAA_SAMPLES : 1;
+                colorDescriptor.msaaSamples = _samples;
                 colorDescriptor.bindMS = false;
                 colorDescriptor.depthBufferBits = 0;
                 colorDescriptor.depthStencilFormat = GraphicsFormat.None;
@@ -95,7 +97,7 @@ namespace Impostors
                 RenderTextureDescriptor depthDescriptor = colorDescriptor;
                 depthDescriptor.graphicsFormat = GraphicsFormat.None;
                 depthDescriptor.depthStencilFormat = GraphicsFormat.D32_SFloat;
-                depthDescriptor.bindMS = _msaa;
+                depthDescriptor.bindMS = _samples > 1;
                 depth = UniversalRenderer.CreateRenderGraphTexture(graph, depthDescriptor, DEPTH_NAME, false, FilterMode.Point);
             }
 
@@ -107,7 +109,7 @@ namespace Impostors
                 data.ScaledParams = new Vector4(width, height, 1 + 1f / width, 1 + 1f / height);
                 data.NativeParams = new Vector4(native.width, native.height, 1 + 1f / native.width, 1 + 1f / native.height);
                 data.AlphaToMask = native.msaaSamples > 1 ? 1 : 0;
-                data.BufferAlphaToMask = _msaa ? 1 : 0;
+                data.BufferAlphaToMask = _samples > 1 ? 1 : 0;
                 data.SceneDepth = sceneDepth ? 1 : 0;
                 builder.UseRendererList(data.Renderers);
                 builder.SetRenderAttachment(color, 0);
@@ -166,6 +168,15 @@ namespace Impostors
                     pass.Material.SetFloat(ImpostorShaderProperties.StencilRef, pass.StencilRef);
                     Blitter.BlitTexture(context.cmd, new Vector4(1, 1, 0, 0), pass.Material, pass.ShaderPass);
                 });
+            }
+
+            /// <summary>The largest supported count not above <paramref name="samples"/>.</summary>
+            private static int SupportedSamples(int samples)
+            {
+                samples = Mathf.ClosestPowerOfTwo(Mathf.Clamp(samples, 1, 8));
+                var probe = new RenderTextureDescriptor(16, 16, RenderTextureFormat.ARGB32, 32) { msaaSamples = samples };
+                int supported = SystemInfo.GetRenderTextureSupportedMSAASampleCount(probe);
+                return Mathf.Min(samples, Mathf.Max(1, supported));
             }
 
             private sealed class ShadeData

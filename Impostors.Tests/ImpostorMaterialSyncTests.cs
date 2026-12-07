@@ -15,7 +15,8 @@ namespace Impostors.Tests
     public sealed class ImpostorMaterialSyncTests
     {
         private ImpostorDefinition _definition;
-        private Material _source, _live;
+        private Material _source;
+        private Material[] _live;
         private ImpostorWorldRenderer _renderer;
 
         [SetUp]
@@ -27,7 +28,8 @@ namespace Impostors.Tests
             _definition.LodData = null;
             _renderer = new ImpostorWorldRenderer();
             _renderer.SetData(new ImpostorRenderData(new[] { _definition }, new[] { new ImpostorInstance { Scale = 1 } }));
-            _live = Resources.FindObjectsOfTypeAll<Material>().Single(m => m != _source && m.name == _source.name);
+            // Full hulls and the smaller proxies draw with separate copies of the impostor material.
+            _live = Resources.FindObjectsOfTypeAll<Material>().Where(m => m != _source && m.name == _source.name).ToArray();
             _renderer.SynchronizeEntities();
         }
 
@@ -64,14 +66,21 @@ namespace Impostors.Tests
             {
                 renderer.SetData(new ImpostorRenderData(new[] { definition }, new[] { new ImpostorInstance { Scale = 1 } }));
                 Material[] live = Resources.FindObjectsOfTypeAll<Material>().Where(m => m != source && m.name == source.name).ToArray();
-                Assert.That(live, Has.Length.EqualTo(2), "Fading impostors need their own material.");
+                Assert.That(live, Has.Length.EqualTo(3), "Fading impostors need their own material.");
                 Material fading = live.Single(m => !m.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE));
-                Material steady = live.Single(m => m != fading);
+                Material[] steady = live.Where(m => m != fading).ToArray();
 
                 setOffscreen.Invoke(null, new object[] { true });
                 Assert.That(fading.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.True);
-                Assert.That(steady.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.False);
-                Assert.That(steady.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE), Is.True);
+                foreach (Material material in steady)
+                {
+                    Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.False);
+                    Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE), Is.True);
+                }
+
+                // Fading trees always meet the full hull, which reads its view state per vertex.
+                Assert.That(fading.IsKeywordEnabled(ImpostorShaderKeywords.VERTEX_VIEW), Is.True);
+                Assert.That(steady.Count(m => m.IsKeywordEnabled(ImpostorShaderKeywords.VERTEX_VIEW)), Is.EqualTo(1));
 
                 source.SetFloat(ImpostorShaderProperties.SelfShadowStrength, .25f);
                 Assert.That(renderer.RefreshMaterialProperties(), Is.True);
@@ -94,8 +103,13 @@ namespace Impostors.Tests
         public IEnumerator EditorDetectsUnsavedMaterialChangesAutomatically()
         {
             _source.SetFloat(ImpostorShaderProperties.SelfShadowStrength, .125f);
-            for (int i = 0; i < 4 && _live.GetFloat(ImpostorShaderProperties.SelfShadowStrength) != .125f; i++) yield return null;
-            Assert.That(_live.GetFloat(ImpostorShaderProperties.SelfShadowStrength), Is.EqualTo(.125f));
+            for (int i = 0; i < 4 && _live.Any(m => m.GetFloat(ImpostorShaderProperties.SelfShadowStrength) != .125f); i++)
+            {
+                yield return null;
+            }
+
+            Assert.That(_live, Has.Length.EqualTo(2));
+            Assert.That(_live.Select(m => m.GetFloat(ImpostorShaderProperties.SelfShadowStrength)), Has.All.EqualTo(.125f));
             Assert.That(_renderer.UploadedBytesLastSync, Is.Zero);
         }
     }

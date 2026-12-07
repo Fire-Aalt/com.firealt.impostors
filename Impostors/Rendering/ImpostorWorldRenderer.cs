@@ -180,6 +180,8 @@ namespace Impostors
             {
                 renderer.Dispose();
             }
+
+            ReleaseInstanceState();
         }
 
         private static void DestroyOwned(UnityEngine.Object value)
@@ -328,6 +330,7 @@ namespace Impostors
             _meshes.Clear();
             _materialBindings.Clear();
             _proxyLods.Clear();
+            ClearInstanceState();
             if (_lods.IsCreated)
             {
                 _lods.Dispose();

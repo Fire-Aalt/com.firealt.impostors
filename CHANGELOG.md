@@ -21,12 +21,23 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of the screen height (defaults 0.06 and 0.02) draw with a hull one detail step lower, then as a single quad that the
   vertex shader turns towards the camera or light. On the million-tree Valley benchmark this cut impostor GPU time
   from 161 ms to 41 ms, because 1-2 pixel trees drawn as 84-triangle hulls were bound by triangle setup.
+- **Impostors Renderer Feature › Buffer MSAA** replaces the MSAA toggle with Off, 2×, 4× (default) and 8×, clamped to
+  what the device supports. Assets saved with the toggle off migrate to Off.
 - Experimental **Depth Bands**: the impostor depth pass draws half-octave distance buckets near to far, each skipping
   quads hidden behind the nearer ones. Off (1) by default; each band adds one depth copy.
 - Experimental **Occlusion Culling**: culls instances hidden behind a coarse farthest-depth map of the Game camera,
   read back asynchronously. Off by default; trees revealed by fast camera motion can appear one to three frames late.
 
 ### Changed
+
+- Impostor view selection moved out of the vertex shader. A compute pass writes each visible impostor's view frames,
+  grid position, detail and self-shadow frames once per camera, and once for the main light's shadow caster, before
+  the camera's shadows render. Reduced hulls and quads read it per pixel and output only a position, instead of
+  rebuilding it at every proxy vertex and interpolating ten attribute slots; full hulls, which cover many pixels each,
+  read it per vertex. On the million-tree Valley benchmark the camera's GPU time fell by about half in the far view
+  (35 to 17 ms) and the fully occluded view (12.5 to 6.3 ms), and by 5 to 15% in close views. State costs 64 bytes per
+  instance slot. Cameras without the renderer feature, punctual light shadows, picking and bake captures keep the
+  per-vertex path, and the image is unchanged.
 
 - Impostors leave URP's depth and depth-normals prepasses for cameras whose impostor depth the renderer feature draws
   itself. They used to be transformed there only to be discarded, which cost as much as the impostor depth pass.

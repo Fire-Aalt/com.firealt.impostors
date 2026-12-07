@@ -440,6 +440,7 @@ namespace Impostors
                 {
                     context.cmd.SetGlobalFloat(SceneDepthTest, 0);
                     context.cmd.SetGlobalFloat(DepthPrimed, 0);
+                    DisableInstanceState(CommandBufferHelpers.GetNativeCommandBuffer(context.cmd));
                 });
             }
 

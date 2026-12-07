@@ -37,6 +37,7 @@ Shader "Impostors/Hemi Octahedral" {
  [HideInInspector] _ImpostorStencilRef("Stencil reference",Float)=0
  [HideInInspector] _ImpostorStencilWriteMask("Stencil write mask",Float)=0
  [HideInInspector] _ImpostorAdditionalLights("Additional lights",Float)=1
+ [HideInInspector] _ImpostorStateOffset("Instance state offset",Float)=0
  _DetailFullPixels("Full detail above (px)",Range(0,1024))=160
  _DetailReducedPixels("Lowest detail below (px)",Range(0,1024))=64
  [HideInInspector] _SelfShadowVolume("Prefiltered self visibility",3D)="white"{}
@@ -78,6 +79,8 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma target 5.0
  // URP's opaque pass only keeps impostor pixels that this pass wrote, so it must never be skipped while compiling.
  #pragma editor_sync_compilation
+ #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -92,6 +95,8 @@ Shader "Impostors/Hemi Octahedral" {
  HLSLPROGRAM
  #pragma target 5.0
  #pragma editor_sync_compilation
+ #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -108,6 +113,8 @@ Shader "Impostors/Hemi Octahedral" {
  HLSLPROGRAM
  #pragma target 5.0
  #pragma editor_sync_compilation
+ #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -122,6 +129,8 @@ Shader "Impostors/Hemi Octahedral" {
  HLSLPROGRAM
  #pragma target 5.0
  #pragma editor_sync_compilation
+ #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -136,6 +145,8 @@ Shader "Impostors/Hemi Octahedral" {
  Pass {Name "ShadowCaster" Tags{"LightMode"="ShadowCaster"} ColorMask 0
  HLSLPROGRAM
  #pragma target 5.0
+ #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag

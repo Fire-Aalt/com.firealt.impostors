@@ -230,6 +230,10 @@ the convex hull set by **Hull Detail**, a hull one detail step lower below **Red
 and a single camera-facing quad below **Quad Below**.
 Every proxy encloses the captured surface, so switching levels changes cost but not the image.
 Small impostors are limited by triangle count rather than shading.
+Before the camera's shadows render, a compute pass writes each visible impostor's view selection once,
+for the camera and for the main light.
+The impostor shader then reads it instead of rebuilding it at every proxy vertex.
+Cameras whose renderer has no **Impostors Renderer Feature** keep the per-vertex path.
 Camera and shadow views draw with indirect BRG commands.
 Direct BRG draws split every 256 instances, but indirect draws read the visible list from a buffer of any length.
 The visible lists reach the GPU through a copy of Entities Graphics' `SparseUploader`.

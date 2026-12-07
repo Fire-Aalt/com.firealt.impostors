@@ -47,6 +47,7 @@ float4 _SubsurfaceScatteringTint;
 float _SubsurfaceScatteringStrength, _SubsurfaceScatteringRoughness, _SubsurfaceScatteringAmbient;
 float _ShadowReceiverBias;
 float _ImpostorLiveShadows;
+float _ImpostorStateOffset;
 CBUFFER_END
 bool ImpostorCastsLiveShadows() { return _ImpostorLiveShadows > .5; }
 TEXTURE2D(_FrameRectangles);SAMPLER(sampler_FrameRectangles);
@@ -62,9 +63,7 @@ TEXTURE2D_ARRAY(_DepthArray);SAMPLER(sampler_DepthArray);
 float3 _LightDirection,_LightPosition;
 float4x4 _BakeViewProjection;
 float3 _BakeDirectionWS;
-float2 HemiEncode(float3 d){d/=dot(abs(d),1);return float2(d.x+d.z,d.x-d.z)*.5+.5;}
-float3 HemiDecode(float2 uv){float2 p=uv*2-1;float x=(p.x+p.y)*.5,z=(p.x-p.y)*.5;return normalize(float3(x,1-abs(x)-abs(z),z));}
-void FrameBasis(float3 d,out float3 r,out float3 u){r=normalize(cross(d,abs(d.y)>.999?float3(0,0,1):float3(0,1,0)));u=cross(r,d);}
+#include "ImpostorViewSelection.hlsl"
 #include "ImpostorProxyVolume.hlsl"
 float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(p.y));float t=saturate(-n.z);n.xy+=float2(n.x>=0?-t:t,n.y>=0?-t:t);return normalize(n);}
 #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEPTH_ONLY) && !defined(IMPOSTOR_NORMALS)
@@ -75,6 +74,14 @@ float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(
 #if !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS)
 #define IMPOSTOR_CAMERA_DETAIL
 #endif
+// Camera passes and the main light's shadow caster read per-instance view state that ImpostorInstanceState.compute
+// wrote once per instance, instead of rebuilding it at every proxy vertex and interpolating ten attribute slots. The
+// renderer feature enables the keyword around the views it computed. Every other view (cameras without the feature,
+// punctual light shadows, picking, selection, bake captures) keeps the per-vertex path, and so do full hulls
+// (_IMPOSTOR_VERTEX_VIEW): they cover many pixels each, where a per-pixel state read costs more than it saves.
+#if defined(_IMPOSTOR_INSTANCE_STATE) && !defined(_IMPOSTOR_VERTEX_VIEW) && defined(DOTS_INSTANCING_ON) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS) && !(defined(IMPOSTOR_SHADOW) && defined(_CASTING_PUNCTUAL_LIGHT_SHADOW))
+#define IMPOSTOR_USE_STATE
+#endif
 struct Attributes{float3 positionOS:POSITION;UNITY_VERTEX_INPUT_INSTANCE_ID};
 // Use pixel-center rays in every pass. Centroid interpolation moves the ray
 // between MSAA samples on internal proxy edges, changing distant coverage when
@@ -82,6 +89,7 @@ struct Attributes{float3 positionOS:POSITION;UNITY_VERTEX_INPUT_INSTANCE_ID};
 // Conservative depth requires centroid SV_Position on D3D. The independent
 // object-space varying remains at pixel center for projection and texture reads.
 struct Varyings{linear noperspective centroid float4 positionCS:SV_POSITION;float3 positionOS:TEXCOORD0;
+#if !defined(IMPOSTOR_USE_STATE)
 nointerpolation float3 originOS:TEXCOORD1;nointerpolation float3 directionOS:TEXCOORD2;nointerpolation float3 frames:TEXCOORD3;nointerpolation float3 weights:TEXCOORD4;nointerpolation float4 rect0:TEXCOORD5;nointerpolation float4 rect1:TEXCOORD6;nointerpolation float4 rect2:TEXCOORD7;
 #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
 nointerpolation float hueVariation:TEXCOORD10;
@@ -90,14 +98,10 @@ nointerpolation float detail:TEXCOORD11;
 #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
 ImpostorSelfShadowVaryings selfShadow;
 #endif
+#endif
 UNITY_VERTEX_INPUT_INSTANCE_ID UNITY_VERTEX_OUTPUT_STEREO};
 
-void SelectViewFrames(float3 direction, out float3 frames, out float3 weights)
-{
- direction.y=max(direction.y,0.00001);
- float2 grid=saturate(HemiEncode(direction))*(_Frames-1);float2 cell=min(floor(grid),_Frames-2),f=grid-cell;float a=cell.y*_Frames+cell.x;
- if(f.x>=f.y){frames=float3(a,a+1,a+_Frames+1);weights=float3(1-f.x,f.x-f.y,f.y);}else{frames=float3(a,a+_Frames+1,a+_Frames);weights=float3(1-f.y,f.x,f.y-f.x);}
-}
+void SelectViewFrames(float3 direction,out float3 frames,out float3 weights){ImpostorSelectFrames(direction,_Frames,frames,weights);}
 
 #if defined(IMPOSTOR_FORWARD_SELF_SHADOW)
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
@@ -184,17 +188,7 @@ float ImpostorDetail(float3 cameraOS)
 {
  float projected=_CaptureRadius*abs(UNITY_MATRIX_P[1][1])*IMPOSTOR_DETAIL_SCREEN_HEIGHT;
  float pixels=unity_OrthoParams.w>.5?projected*length(GetObjectToWorldMatrix()[0].xyz):projected/max(length(cameraOS-_CaptureCenter.xyz),.001);
- return saturate((pixels-_DetailReducedPixels)/max(_DetailFullPixels-_DetailReducedPixels,.001));
-}
-
-// Drops frames that contribute little, so most small trees read one view instead of three.
-// Weights stay continuous as detail changes; the dominant frame always remains above zero.
-#define IMPOSTOR_FRAME_FOCUS .7
-float3 FocusViewFrames(float3 weights,float detail)
-{
- float largest=max(weights.x,max(weights.y,weights.z));
- float3 focused=max(weights-largest*IMPOSTOR_FRAME_FOCUS*(1-detail),0);
- return focused/dot(focused,1);
+ return ImpostorDetailFromPixels(pixels,_DetailFullPixels,_DetailReducedPixels);
 }
 
 float4 LoadViewRectangle(float frame)
@@ -202,6 +196,73 @@ float4 LoadViewRectangle(float frame)
  float4 rectangle=float4(1-2*_Border,1-2*_Border,_Border,_Border);
  if(_HasFrameRectangles>.5)rectangle=SAMPLE_TEXTURE2D_LOD(_FrameRectangles,sampler_FrameRectangles,float2((frame+.5)/(_Frames*_Frames),.5),0);
  return rectangle;
+}
+
+// Per-instance view state, from the varyings or from the instance state buffer.
+struct ImpostorInstanceView{float3 originOS,directionOS,frames,weights;float4 rect0,rect1,rect2;float detail,hue;
+#ifdef IMPOSTOR_FORWARD_SELF_SHADOW
+ImpostorSelfShadowVaryings selfShadow;
+#endif
+};
+#if defined(IMPOSTOR_USE_STATE)
+// Two uint4 per instance slot, written by ImpostorInstanceState.compute. Weights are rebuilt here from full-precision
+// grid positions with the same operations as the per-vertex path, so both paths clip and blend identically.
+//   s0.xyz  object-space camera position, or ray direction for parallel views
+//   s0.w    view cell (bits 0-14), sun cell (15-29), parallel view (30), sun above the horizon (31)
+//   s1      view grid position x, y and detail as floats; sun grid position as two halves
+#if defined(IMPOSTOR_SHADOW)
+StructuredBuffer<uint4> _ImpostorLightState;
+#define IMPOSTOR_STATE_BUFFER _ImpostorLightState
+#else
+StructuredBuffer<uint4> _ImpostorInstanceState;
+#define IMPOSTOR_STATE_BUFFER _ImpostorInstanceState
+#endif
+#define IMPOSTOR_STATE_PARALLEL (1u<<30)
+#define IMPOSTOR_STATE_SUN (1u<<31)
+uint ImpostorStateIndex(){return ((uint)_ImpostorStateOffset+GetDOTSInstanceIndex())*2;}
+// The viewer an instance's state describes, for the quad proxy's orientation.
+void LoadInstanceViewer(out float3 originOS,out float3 directionOS){
+ uint4 s0=IMPOSTOR_STATE_BUFFER[ImpostorStateIndex()];
+ bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
+ originOS=parallel?0:asfloat(s0.xyz);directionOS=parallel?asfloat(s0.xyz):0;
+}
+ImpostorInstanceView LoadInstanceView(){
+ uint index=ImpostorStateIndex();
+ uint4 s0=IMPOSTOR_STATE_BUFFER[index],s1=IMPOSTOR_STATE_BUFFER[index+1];
+ bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
+ ImpostorInstanceView iv=(ImpostorInstanceView)0;
+ iv.originOS=parallel?0:asfloat(s0.xyz);iv.directionOS=parallel?asfloat(s0.xyz):0;
+ iv.frames=ImpostorUnpackFrames(s0.w,_Frames);iv.detail=asfloat(s1.z);
+ iv.weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w));
+ #ifdef IMPOSTOR_CAMERA_DETAIL
+ iv.weights=FocusViewFrames(iv.weights,iv.detail);
+ #endif
+ iv.rect0=LoadViewRectangle(iv.frames.x);iv.rect1=LoadViewRectangle(iv.frames.y);iv.rect2=LoadViewRectangle(iv.frames.z);
+ #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
+ iv.hue=ImpostorHueSeed(TransformObjectToWorld(float3(0,0,0)));
+ #endif
+ #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
+ iv.selfShadow.frames=ImpostorUnpackFrames(s0.w>>15,_Frames);
+ iv.selfShadow.weights=(s0.w&IMPOSTOR_STATE_SUN)!=0?ImpostorCellWeights(ImpostorUnpackHalves(s1.w),ImpostorCellUpper(s0.w>>15)):0;
+ #endif
+ return iv;
+}
+#endif
+ImpostorInstanceView ImpostorGetView(Varyings v){
+ #if defined(IMPOSTOR_USE_STATE)
+ return LoadInstanceView();
+ #else
+ ImpostorInstanceView iv=(ImpostorInstanceView)0;
+ iv.originOS=v.originOS;iv.directionOS=v.directionOS;iv.frames=v.frames;iv.weights=v.weights;
+ iv.rect0=v.rect0;iv.rect1=v.rect1;iv.rect2=v.rect2;iv.detail=v.detail;
+ #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
+ iv.hue=v.hueVariation;
+ #endif
+ #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
+ iv.selfShadow=v.selfShadow;
+ #endif
+ return iv;
+ #endif
 }
 
 // Quad proxy corners carry this object-space z (ImpostorProxy.BILLBOARD_MARKER) and their corner in x and y.
@@ -222,10 +283,19 @@ Varyings Vert(Attributes v){
  Varyings o=(Varyings)0;UNITY_SETUP_INSTANCE_ID(v);UNITY_TRANSFER_INSTANCE_ID(v,o);UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
  // The proxy is a convex hull drawn as is: its front faces bound the surface from every direction.
  o.positionOS=v.positionOS;o.positionCS=TransformObjectToHClip(v.positionOS);
+ #if defined(IMPOSTOR_USE_STATE)
+ [branch]if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){
+  float3 originOS,directionOS;LoadInstanceViewer(originOS,directionOS);
+  o.positionOS=ImpostorBillboard(v.positionOS.xy,originOS,directionOS);
+  o.positionCS=TransformObjectToHClip(o.positionOS);
+ }
+ #ifdef IMPOSTOR_SHADOW
+ o.positionCS=ApplyShadowClamping(o.positionCS);
+ #endif
+ return o;
+ #else
  #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
- float3 hueSeed=frac(TransformObjectToWorld(float3(0,0,0))*.1031);
- hueSeed+=dot(hueSeed,hueSeed.yzx+33.33);
- o.hueVariation=frac((hueSeed.x+hueSeed.y)*hueSeed.z);
+ o.hueVariation=ImpostorHueSeed(TransformObjectToWorld(float3(0,0,0)));
  #endif
   float3 cameraOS=TransformWorldToObject(_WorldSpaceCameraPos);
  float3 direction=normalize(cameraOS-_CaptureCenter.xyz);
@@ -260,6 +330,7 @@ Varyings Vert(Attributes v){
  o.selfShadow=BuildSelfShadowVaryings();
  #endif
  return o;
+ #endif
 }
 struct Hit{float3 positionOS,normalOS;half3 albedo,emission;half4 reflectance;half coverage,outputCoverage,ao,smoothness;
 #if defined(_IMPOSTOR_MATERIAL_ADJUSTMENTS)
@@ -332,20 +403,20 @@ void AccumulateView(ImpostorView view,float surfaceFocus,float nearestHit,float 
  #endif
  distance+=view.hitTime*w;weight+=w;
 }
-Hit Reconstruct(Varyings v){
- float3 origin=v.originOS,rayDirection=v.directionOS;
- float3 ray=normalize(v.positionOS-origin);
- if(dot(rayDirection,rayDirection)>.5){ray=rayDirection;origin=v.positionOS-ray*(_CaptureRadius*4);}
+Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
+ float3 origin=iv.originOS,rayDirection=iv.directionOS;
+ float3 ray=normalize(positionOS-origin);
+ if(dot(rayDirection,rayDirection)>.5){ray=rayDirection;origin=positionOS-ray*(_CaptureRadius*4);}
  float2 proxyInterval=IntersectProxyVolume(origin,ray);
- v.positionOS=origin+ray*max(proxyInterval.x,0);
+ positionOS=origin+ray*max(proxyInterval.x,0);
  Hit h=(Hit)0;float weight=0;float distance=0;float nearestHit=1e20;
- ImpostorView view0=PrepareView(v.frames.x,v.weights.x,v.rect0,origin,ray);
- ImpostorView view1=PrepareView(v.frames.y,v.weights.y,v.rect1,origin,ray);
- ImpostorView view2=PrepareView(v.frames.z,v.weights.z,v.rect2,origin,ray);
- SampleView(view0,origin,ray,v.detail,h,nearestHit);
- SampleView(view1,origin,ray,v.detail,h,nearestHit);
- SampleView(view2,origin,ray,v.detail,h,nearestHit);
- float tolerance=max(_CaptureRadius*.08,(length(ddx(v.positionOS))+length(ddy(v.positionOS)))*2);
+ ImpostorView view0=PrepareView(iv.frames.x,iv.weights.x,iv.rect0,origin,ray);
+ ImpostorView view1=PrepareView(iv.frames.y,iv.weights.y,iv.rect1,origin,ray);
+ ImpostorView view2=PrepareView(iv.frames.z,iv.weights.z,iv.rect2,origin,ray);
+ SampleView(view0,origin,ray,iv.detail,h,nearestHit);
+ SampleView(view1,origin,ray,iv.detail,h,nearestHit);
+ SampleView(view2,origin,ray,iv.detail,h,nearestHit);
+ float tolerance=max(_CaptureRadius*.08,(length(ddx(positionOS))+length(ddy(positionOS)))*2);
  // Resolve coverage before fetching surface attributes. Explicit gradients and
  // the depth tolerance are already available for every quad lane before clip.
  #if defined(IMPOSTOR_DEBUG_CAPTURE) || defined(IMPOSTOR_SHADOW) || defined(SCENEPICKINGPASS) || defined(SCENESELECTIONPASS)
@@ -377,9 +448,9 @@ Hit Reconstruct(Varyings v){
  #endif
  #endif
  // A conservative proxy's front face must remain ahead of the reconstructed hit.
- distance=max(distance*inv,dot(v.positionOS-origin,ray));
+ distance=max(distance*inv,dot(positionOS-origin,ray));
  float3 relative=origin-_CaptureCenter.xyz;float b=dot(relative,ray);float exitDistance=-b+sqrt(max(0,b*b-dot(relative,relative)+_CaptureRadius*_CaptureRadius));
- distance=min(distance,max(exitDistance,dot(v.positionOS-origin,ray)));
+ distance=min(distance,max(exitDistance,dot(positionOS-origin,ray)));
  float3 safeRay=ray+float3(abs(ray.x)<1e-6?1e-6:0,abs(ray.y)<1e-6?1e-6:0,abs(ray.z)<1e-6?1e-6:0);
  float3 a=(_BoundsMin.xyz-origin)/safeRay,boundsExit=(_BoundsMax.xyz-origin)/safeRay;
  float3 farTimes=max(a,boundsExit);
@@ -434,7 +505,8 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
  #if defined(IMPOSTOR_PREPASS_TEST)
  [branch]if(ImpostorQuadHidden(LOAD_TEXTURE2D_X(_ImpostorOpaqueDepth,uint2(v.positionCS.xy)).r,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
  #endif
- Hit h=Reconstruct(v);
+ ImpostorInstanceView iv=ImpostorGetView(v);
+ Hit h=Reconstruct(v.positionOS,iv);
  #if defined(LOD_FADE_CROSSFADE)
  LODFadeCrossFade(v.positionCS);
  #endif
@@ -517,7 +589,7 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
  half luminance=dot(albedo,half3(.2126h,.7152h,.0722h));
  albedo=max(0,lerp(luminance.xxx,albedo,_AlbedoSaturation));
  // One stable variation per instance, independent of camera and selected frame.
- albedo=lerp(albedo,albedo*_HueVariation.rgb,v.hueVariation*_HueVariation.a);
+ albedo=lerp(albedo,albedo*_HueVariation.rgb,iv.hue*_HueVariation.a);
  #endif
  half3 capturedF0=h.reflectance.rgb;half diffuseWeight=h.reflectance.a;
  #if defined(_IMPOSTOR_MATERIAL_ADJUSTMENTS)
@@ -548,7 +620,7 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
  ImpostorBakedSunVisibility=1;
  #if defined(_IMPOSTOR_SELF_SHADOW_VOLUME)
  [branch]if(ImpostorSelfShadowWeight(ws,true)>0)
-     ImpostorBakedSunVisibility=lerp(1,ImpostorSelfVisibility(h.positionOS,h.normalOS,v.selfShadow),ImpostorMainLightShadowStrength()*_SelfShadowStrength);
+     ImpostorBakedSunVisibility=lerp(1,ImpostorSelfVisibility(h.positionOS,h.normalOS,iv.selfShadow),ImpostorMainLightShadowStrength()*_SelfShadowStrength);
  #endif
  #if defined(_IMPOSTOR_SUBSURFACE)
  // Raw captured albedo, independent of the surface grading and gain above.

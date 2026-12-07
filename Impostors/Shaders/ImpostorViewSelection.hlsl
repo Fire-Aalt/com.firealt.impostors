@@ -1,0 +1,66 @@
+#ifndef IMPOSTOR_VIEW_SELECTION
+#define IMPOSTOR_VIEW_SELECTION
+
+// View frame selection shared by the impostor shaders and ImpostorInstanceState.compute, so the per-vertex path and the
+// per-instance state agree exactly. Pure functions without pipeline dependencies.
+
+// Drops frames that contribute little, so most small trees read one view instead of three.
+#define IMPOSTOR_FRAME_FOCUS .7
+
+float2 HemiEncode(float3 d){d/=dot(abs(d),1);return float2(d.x+d.z,d.x-d.z)*.5+.5;}
+float3 HemiDecode(float2 uv){float2 p=uv*2-1;float x=(p.x+p.y)*.5,z=(p.x-p.y)*.5;return normalize(float3(x,1-abs(x)-abs(z),z));}
+void FrameBasis(float3 d,out float3 r,out float3 u){r=normalize(cross(d,abs(d.y)>.999?float3(0,0,1):float3(0,1,0)));u=cross(r,d);}
+
+// A selection is one triangle of the view grid: its lower-left cell and which half of that cell it covers.
+float3 ImpostorCellFrames(float cell,bool upper,float framesPerAxis)
+{
+ return upper?float3(cell,cell+framesPerAxis+1,cell+framesPerAxis):float3(cell,cell+1,cell+framesPerAxis+1);
+}
+
+// The three captured views around a direction of the upper hemisphere: a grid cell, its half, and the position inside.
+void ImpostorSelectCell(float3 direction,float framesPerAxis,out float cell,out bool upper,out float2 fraction)
+{
+ direction.y=max(direction.y,0.00001);
+ float2 grid=saturate(HemiEncode(direction))*(framesPerAxis-1);float2 corner=min(floor(grid),framesPerAxis-2);
+ fraction=grid-corner;cell=corner.y*framesPerAxis+corner.x;upper=fraction.x<fraction.y;
+}
+
+// Barycentric weights of the three views of a selection.
+float3 ImpostorCellWeights(float2 f,bool upper){return upper?float3(1-f.y,f.x,f.y-f.x):float3(1-f.x,f.x-f.y,f.y);}
+
+void ImpostorSelectFrames(float3 direction,float framesPerAxis,out float3 frames,out float3 weights)
+{
+ float cell;bool upper;float2 fraction;ImpostorSelectCell(direction,framesPerAxis,cell,upper,fraction);
+ frames=ImpostorCellFrames(cell,upper,framesPerAxis);weights=ImpostorCellWeights(fraction,upper);
+}
+
+// Weights stay continuous as detail changes; the dominant frame always remains above zero.
+float3 FocusViewFrames(float3 weights,float detail)
+{
+ float largest=max(weights.x,max(weights.y,weights.z));
+ float3 focused=max(weights-largest*IMPOSTOR_FRAME_FOCUS*(1-detail),0);
+ return focused/dot(focused,1);
+}
+
+// 1 keeps full parallax and frame blending, 0 is the cheapest representation.
+float ImpostorDetailFromPixels(float pixels,float fullPixels,float reducedPixels)
+{
+ return saturate((pixels-reducedPixels)/max(fullPixels-reducedPixels,.001));
+}
+
+// One stable variation per instance, independent of camera and selected frame.
+float ImpostorHueSeed(float3 positionWS)
+{
+ float3 hueSeed=frac(positionWS*.1031);
+ hueSeed+=dot(hueSeed,hueSeed.yzx+33.33);
+ return frac((hueSeed.x+hueSeed.y)*hueSeed.z);
+}
+
+// Instance state packing. A selection packs into 15 bits: grids have at most 128 x 128 views.
+uint ImpostorPackCell(float cell,bool upper){return ((uint)cell&16383u)|(upper?16384u:0u);}
+bool ImpostorCellUpper(uint packed){return (packed&16384u)!=0;}
+float3 ImpostorUnpackFrames(uint packed,float framesPerAxis){return ImpostorCellFrames(packed&16383u,ImpostorCellUpper(packed),framesPerAxis);}
+uint ImpostorPackHalves(float low,float high){return f32tof16(low)|(f32tof16(high)<<16);}
+float2 ImpostorUnpackHalves(uint packed){return float2(f16tof32(packed),f16tof32(packed>>16));}
+
+#endif

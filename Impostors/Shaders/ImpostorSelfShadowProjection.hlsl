@@ -21,20 +21,8 @@ ImpostorSelfShadowVaryings BuildSelfShadowVaryings()
     direction *= rsqrt(max(lengthSquared, 0.000001));
     float enabled = lengthSquared > 0.000001 && direction.y > 0 ? 1 : 0;
     direction.y = max(direction.y, 0.00001);
-    float2 grid = saturate(HemiEncode(direction)) * (_Frames - 1);
-    float2 cell = min(floor(grid), _Frames - 2);
-    float2 fraction = grid - cell;
-    float first = cell.y * _Frames + cell.x;
-    if (fraction.x >= fraction.y)
-    {
-        result.frames = float3(first, first + 1, first + _Frames + 1);
-        result.weights = float3(1 - fraction.x, fraction.x - fraction.y, fraction.y) * enabled;
-    }
-    else
-    {
-        result.frames = float3(first, first + _Frames + 1, first + _Frames);
-        result.weights = float3(1 - fraction.y, fraction.x, fraction.y - fraction.x) * enabled;
-    }
+    ImpostorSelectFrames(direction, _Frames, result.frames, result.weights);
+    result.weights *= enabled;
     #endif
     return result;
 }

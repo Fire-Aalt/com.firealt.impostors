@@ -54,6 +54,11 @@ namespace Impostors
                 CameraCallbacks++;
             }
 
+            if (context.viewType is BatchCullingViewType.Camera or BatchCullingViewType.Light)
+            {
+                BeginStateRanges(context.viewType);
+            }
+
             int splitCount = Mathf.Max(1, context.cullingSplits.Length);
             if (splitCount > MAXIMUM_SPLITS)
             {

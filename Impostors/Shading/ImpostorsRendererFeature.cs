@@ -43,7 +43,16 @@ namespace Impostors
 
         [Tooltip("Antialiases the impostor buffer with 4x MSAA and alpha-to-coverage. Removes stair-stepping on "
             + "silhouettes at a small GPU cost.")]
-        public bool Msaa = true;
+        [UnityEngine.Serialization.FormerlySerializedAs("Msaa")]
+        [SerializeField, HideInInspector]
+        private bool _legacyMsaa = true;
+
+        [Tooltip("Antialiases the impostor buffer with MSAA and alpha-to-coverage. Removes stair-stepping on silhouettes. "
+            + "Falls back to the highest count the device supports.")]
+        public ImpostorBufferMsaa BufferMsaa = ImpostorBufferMsaa.X4;
+
+        [SerializeField, HideInInspector]
+        private bool _bufferMsaaMigrated;
 
         [Tooltip("Draws impostor depth after URP's prepass instead of inside it, skipping pixels hidden behind opaque "
             + "geometry. Impostors write per-pixel depth, so without this hidden impostors are fully shaded wherever the "
@@ -90,6 +99,7 @@ namespace Impostors
         private DepthPass _depthPass;
         private SceneDepthResetPass _resetPass;
         private ComputeShader _occlusionShader;
+        private InstanceStatePass _instanceStatePass;
         private bool _featureOrderChecked;
 
         public override void Create()
@@ -97,6 +107,15 @@ namespace Impostors
             ApplyGlobalSettings();
             _featureOrderChecked = false;
             _occlusionShader = Resources.Load<ComputeShader>("ImpostorOcclusion");
+            if (!_bufferMsaaMigrated)
+            {
+                // Assets saved with the former on/off toggle keep its meaning.
+                _bufferMsaaMigrated = true;
+                BufferMsaa = _legacyMsaa ? ImpostorBufferMsaa.X4 : ImpostorBufferMsaa.Off;
+            }
+
+            // Before the main light's shadow caster, which reads the light state.
+            _instanceStatePass = new InstanceStatePass { renderPassEvent = RenderPassEvent.BeforeRenderingShadows };
             _noAdditionalLights = GlobalKeyword.Create(ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS);
             if (!_compositeShader)
             {
@@ -173,6 +192,14 @@ namespace Impostors
             // One global per camera, shared by every tree. No material updates or extra rendering pass.
             Shader.SetGlobalFloat(ShadowStrength, main ? Mathf.Clamp01(main.shadowStrength) : 0);
 
+            // Every camera of this renderer gets instance state: the impostor passes then skip per-vertex view selection.
+            // The reset pass returns later passes and other renderers' cameras to the per-vertex path.
+            bool instanceState = ImpostorWorldRenderer.SupportsInstanceState;
+            if (instanceState)
+            {
+                renderer.EnqueuePass(_instanceStatePass);
+            }
+
             bool mayPrime = MayPrime(renderer, renderingData.cameraData);
             bool offscreen = UsesOffscreenShading(renderingData.cameraData);
             ImpostorWorldRenderer.SetOffscreenShading(offscreen);
@@ -180,6 +207,11 @@ namespace Impostors
             if (!offscreen && !ownDepth && !mayPrime)
             {
                 ImpostorWorldRenderer.SetPrimedStencilBit(0);
+                if (instanceState)
+                {
+                    renderer.EnqueuePass(_resetPass);
+                }
+
                 return;
             }
 
@@ -200,7 +232,7 @@ namespace Impostors
             if (offscreen)
             {
                 WarnIfAfterAmbientOcclusion();
-                _offscreenPass.Setup(_handoffPass, RenderScale, Sharpness, Msaa, _composite, stencilBit);
+                _offscreenPass.Setup(_handoffPass, RenderScale, Sharpness, (int)BufferMsaa, _composite, stencilBit);
                 renderer.EnqueuePass(_offscreenPass);
             }
 
@@ -289,6 +321,7 @@ namespace Impostors
             ImpostorWorldRenderer.SetPrimedStencilBit(0);
             ImpostorWorldRenderer.SetUrpPrepassDraws(true);
             PrepassOwners.Clear();
+            ImpostorWorldRenderer.ReleaseInstanceState();
             CoreUtils.Destroy(_composite);
         }
 

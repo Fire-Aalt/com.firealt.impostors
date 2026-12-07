@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Impostors.Data;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Impostors
 {
@@ -101,7 +102,7 @@ namespace Impostors
 #endif
 
         private void TrackMaterial(Material source, Material target, ImpostorDefinition definition = null,
-            bool nativeFade = false)
+            bool nativeFade = false, bool vertexView = false)
         {
             var binding = new MaterialBinding
             {
@@ -112,6 +113,7 @@ namespace Impostors
                 Checksum = source.ComputeCRC(),
                 Cutoff = definition ? definition.Cutoff : 0,
                 NativeFade = nativeFade,
+                VertexView = vertexView,
             };
             _materialBindings.Add(binding);
             if (definition)
@@ -133,6 +135,9 @@ namespace Impostors
 
             /// <summary>Draws crossfading impostors, which stay in URP's opaque pass at every Render Scale.</summary>
             public bool NativeFade;
+
+            /// <summary>Draws full hulls, which read instance state per vertex rather than per pixel.</summary>
+            public bool VertexView;
 
             /// <summary>Copies the source material when it changed since the last copy. Returns whether it did.</summary>
             public bool Refresh()
@@ -181,6 +186,7 @@ namespace Impostors
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE, !NativeFade);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_ONLY_LIGHT_MODE, _urpPrepassDraws);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_NORMALS_LIGHT_MODE, _urpPrepassDraws);
+                CoreUtils.SetKeyword(Target, ImpostorShaderKeywords.VERTEX_VIEW, VertexView);
                 // Fading impostors clear the bit, so a nearer crossfading tree is never covered by the composite.
                 Target.SetFloat(ImpostorShaderProperties.StencilRef, NativeFade ? 0 : _primedStencilBit);
                 Target.SetFloat(ImpostorShaderProperties.StencilWriteMask, _primedStencilBit);

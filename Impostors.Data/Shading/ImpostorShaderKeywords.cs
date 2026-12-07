@@ -8,6 +8,9 @@ namespace Impostors.Data
         public const string REFLECTANCE_ADJUSTMENTS = "_IMPOSTOR_REFLECTANCE_ADJUSTMENTS";
         public const string SUBSURFACE = "_IMPOSTOR_SUBSURFACE";
         public const string NO_ADDITIONAL_LIGHTS = "_IMPOSTOR_NO_ADDITIONAL_LIGHTS";
+
+        /// <summary>Set on full-hull materials: large impostors pass view state through vertex outputs.</summary>
+        public const string VERTEX_VIEW = "_IMPOSTOR_VERTEX_VIEW";
         public const string SPECULAR_HIGHLIGHTS_OFF = "_SPECULARHIGHLIGHTS_OFF";
         public const string ENVIRONMENT_REFLECTIONS_OFF = "_ENVIRONMENTREFLECTIONS_OFF";
         public const string CAPTURE_ENABLED = "_ImpostorCaptureEnabled";

@@ -13,9 +13,15 @@ Shader "Hidden/Impostors/OffscreenComposite"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
 
             Texture2D<float4> _ImpostorColor;
-            #if defined(_IMPOSTOR_BUFFER_MSAA)
-            Texture2DMS<float, 4> _ImpostorDepth;
+            #if defined(_IMPOSTOR_BUFFER_MSAA2)
+            #define IMPOSTOR_BUFFER_SAMPLES 2
+            #elif defined(_IMPOSTOR_BUFFER_MSAA4)
             #define IMPOSTOR_BUFFER_SAMPLES 4
+            #elif defined(_IMPOSTOR_BUFFER_MSAA8)
+            #define IMPOSTOR_BUFFER_SAMPLES 8
+            #endif
+            #if defined(IMPOSTOR_BUFFER_SAMPLES)
+            Texture2DMS<float, IMPOSTOR_BUFFER_SAMPLES> _ImpostorDepth;
             #define LOAD_IMPOSTOR_DEPTH(texel, index) _ImpostorDepth.Load(texel, index)
             #else
             Texture2D<float> _ImpostorDepth;
@@ -140,7 +146,7 @@ Shader "Hidden/Impostors/OffscreenComposite"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA
+            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA2 _IMPOSTOR_BUFFER_MSAA4 _IMPOSTOR_BUFFER_MSAA8
 
             float4 Frag(Varyings input, out float depth : SV_Depth) : SV_Target
             {
@@ -234,7 +240,7 @@ Shader "Hidden/Impostors/OffscreenComposite"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment FragPrimed
-            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA
+            #pragma multi_compile_local _ _IMPOSTOR_BUFFER_MSAA2 _IMPOSTOR_BUFFER_MSAA4 _IMPOSTOR_BUFFER_MSAA8
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 
             // The buffer resolves MSAA over a cleared target, so a partly covered texel holds its colour times coverage.

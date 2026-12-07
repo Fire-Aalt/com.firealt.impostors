@@ -142,7 +142,7 @@ namespace Impostors
                 RegisterMeshLevels(profile, prototype, batch, lods, ref localBounds);
             }
 
-            RegisterImpostorLevel(definition, profile, batch, lods);
+            RegisterImpostorLevel(definition, profile, prototype, batch, lods);
             int lodCount = lods.Count - firstLod;
             if (refreshIndex < 0)
             {
@@ -301,12 +301,12 @@ namespace Impostors
             return new MetadataValue { NameID = property, Value = PER_INSTANCE_METADATA_FLAG | (uint)offset };
         }
 
-        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false)
+        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false, bool vertexView = false)
         {
             var material = new Material(definition.Material) { hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
             _materials.Add(material);
             ConfigureImpostorMaterial(material, definition);
-            TrackMaterial(definition.Material, material, definition, nativeFade);
+            TrackMaterial(definition.Material, material, definition, nativeFade, vertexView);
             return material;
         }
 

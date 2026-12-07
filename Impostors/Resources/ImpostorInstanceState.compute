@@ -1,0 +1,118 @@
+#pragma kernel CameraVisible
+#pragma kernel CameraAll
+#pragma kernel LightVisible
+#pragma kernel LightAll
+
+// Writes the view state that impostor passes would otherwise rebuild at every proxy vertex: the selected view frames,
+// their grid position, detail and the sun's self-shadow frames. Camera kernels serve the camera passes, light kernels
+// the main light's shadow caster. *Visible kernels cover one draw range of a view's visible list; *All kernels cover
+// every instance slot of a prototype, for views drawn without a visible-list buffer.
+// Read by ImpostorCore.hlsl (IMPOSTOR_USE_STATE); both use ImpostorViewSelection.hlsl.
+
+#include "../Shaders/ImpostorViewSelection.hlsl"
+
+// The prototype's BRG instance buffer: reserved bytes, then packed float3x4 ObjectToWorld and WorldToObject arrays.
+ByteAddressBuffer _Instances;
+// A view's visible list: per draw, slots packed with the crossfade value in the top byte.
+ByteAddressBuffer _Visible;
+RWStructuredBuffer<uint4> _State;
+
+uint _Capacity;
+uint _Count;
+uint _First;
+uint _VisibleOffset;
+uint _StateOffset;
+uint _ReservedBytes;
+
+float4 _CameraPositionWS;     // w: 1 for orthographic cameras
+float4 _CameraBackWS;         // towards an orthographic camera
+float4 _MainLightDirectionWS; // towards the light; w: 1 when the prototype samples a self-shadow volume
+float _ProjectionScale;       // |P[1][1]| * native screen height in pixels
+
+float4 _CaptureCenter;
+float _CaptureRadius;
+float _Frames;
+float _DetailFullPixels;
+float _DetailReducedPixels;
+
+#define STATE_STRIDE 2
+#define SLOT_MASK 0x00ffffffu
+#define PARALLEL_FLAG (1u << 30)
+#define SUN_FLAG (1u << 31)
+
+float3x4 LoadMatrix(uint address)
+{
+    float4 p1 = asfloat(_Instances.Load4(address));
+    float4 p2 = asfloat(_Instances.Load4(address + 16));
+    float4 p3 = asfloat(_Instances.Load4(address + 32));
+    return float3x4(
+        p1.x, p1.w, p2.z, p3.y,
+        p1.y, p2.x, p2.w, p3.z,
+        p1.z, p2.y, p3.x, p3.w);
+}
+
+float3x4 LoadWorldToObject(uint slot) { return LoadMatrix(_ReservedBytes + (_Capacity + slot) * 48); }
+
+// Layout documented in ImpostorCore.hlsl (IMPOSTOR_USE_STATE).
+void Store(uint slot, float3 view, uint flags, float2 fraction, float detail, float2 sunFraction)
+{
+    uint index = (_StateOffset + slot) * STATE_STRIDE;
+    _State[index] = uint4(asuint(view), flags);
+    _State[index + 1] = uint4(asuint(fraction), asuint(detail), ImpostorPackHalves(sunFraction.x, sunFraction.y));
+}
+
+// Mirrors the per-vertex camera path of ImpostorCore.hlsl's Vert and BuildSelfShadowVaryings.
+void BuildCamera(uint slot)
+{
+    float3x4 worldToObject = LoadWorldToObject(slot);
+    bool orthographic = _CameraPositionWS.w > .5;
+
+    float3 cameraOS = mul(worldToObject, float4(_CameraPositionWS.xyz, 1));
+    float3 direction = orthographic ? normalize(mul((float3x3)worldToObject, _CameraBackWS.xyz))
+        : normalize(cameraOS - _CaptureCenter.xyz);
+    float cell; bool upper; float2 fraction;
+    ImpostorSelectCell(direction, _Frames, cell, upper, fraction);
+
+    float projected = _CaptureRadius * _ProjectionScale;
+    float pixels = orthographic ? projected * length(LoadMatrix(_ReservedBytes + slot * 48)[0].xyz)
+        : projected / max(length(cameraOS - _CaptureCenter.xyz), .001);
+    float detail = ImpostorDetailFromPixels(pixels, _DetailFullPixels, _DetailReducedPixels);
+
+    float sunCell = 0; bool sunUpper = false; float2 sunFraction = 0; bool sunVisible = false;
+    if (_MainLightDirectionWS.w > .5)
+    {
+        float3 sun = mul((float3x3)worldToObject, _MainLightDirectionWS.xyz);
+        float lengthSquared = dot(sun, sun);
+        sun *= rsqrt(max(lengthSquared, 0.000001));
+        sunVisible = lengthSquared > 0.000001 && sun.y > 0;
+        ImpostorSelectCell(sun, _Frames, sunCell, sunUpper, sunFraction);
+    }
+
+    uint flags = ImpostorPackCell(cell, upper) | (ImpostorPackCell(sunCell, sunUpper) << 15)
+        | (orthographic ? PARALLEL_FLAG : 0) | (sunVisible ? SUN_FLAG : 0);
+    Store(slot, orthographic ? -direction : cameraOS, flags, fraction, detail, sunFraction);
+}
+
+// Mirrors the directional shadow caster path: rays parallel to the light, every frame at full detail.
+void BuildLight(uint slot)
+{
+    float3 direction = normalize(mul((float3x3)LoadWorldToObject(slot), _MainLightDirectionWS.xyz));
+    float cell; bool upper; float2 fraction;
+    ImpostorSelectCell(direction, _Frames, cell, upper, fraction);
+    Store(slot, -direction, ImpostorPackCell(cell, upper) | PARALLEL_FLAG, fraction, 1, 0);
+}
+
+uint VisibleSlot(uint id) { return _Visible.Load((_VisibleOffset + id) << 2) & SLOT_MASK; }
+
+// Large ranges are split into several dispatches; _First is the first thread of this one.
+[numthreads(64, 1, 1)]
+void CameraVisible(uint id : SV_DispatchThreadID) { id += _First; if (id < _Count) BuildCamera(VisibleSlot(id)); }
+
+[numthreads(64, 1, 1)]
+void CameraAll(uint id : SV_DispatchThreadID) { id += _First; if (id < _Count) BuildCamera(id); }
+
+[numthreads(64, 1, 1)]
+void LightVisible(uint id : SV_DispatchThreadID) { id += _First; if (id < _Count) BuildLight(VisibleSlot(id)); }
+
+[numthreads(64, 1, 1)]
+void LightAll(uint id : SV_DispatchThreadID) { id += _First; if (id < _Count) BuildLight(id); }

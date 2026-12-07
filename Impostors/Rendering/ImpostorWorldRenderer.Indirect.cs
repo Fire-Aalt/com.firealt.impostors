@@ -176,6 +176,8 @@ namespace Impostors
                 UnsafeUtility.Free(target.VisibleOutput, Allocator.TempJob);
             }
 
+            CollectStateRanges(view, target.Indirect ? buffers.Visible : null);
+
             int slot = buffers.Slot;
             Expect(_expectedVisible, slot, target.VisibleCount);
             Expect(_expectedCommands, slot, target.CommandCount);

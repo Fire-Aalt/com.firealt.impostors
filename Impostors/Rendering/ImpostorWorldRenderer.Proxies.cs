@@ -183,12 +183,16 @@ namespace Impostors
             }
         }
 
-        private void RegisterImpostorLevel(ImpostorDefinition definition, ImpostorLodData profile, BatchID batch,
-            List<RenderLod> lods)
+        private void RegisterImpostorLevel(ImpostorDefinition definition, ImpostorLodData profile, int prototype,
+            BatchID batch, List<RenderLod> lods)
         {
-            Material impostorMaterial = CreateImpostorMaterial(definition);
+            // Full hulls cover many pixels each, where reading instance state per pixel costs more than the vertex outputs it
+            // saves. Smaller proxies cover few pixels with many vertices each, and read it per pixel. Only full hulls fade.
+            Material hullMaterial = CreateImpostorMaterial(definition, vertexView: true);
+            Material smallMaterial = CreateImpostorMaterial(definition);
             bool impostorFades = profile is { MeshLevels: { Length: > 0 } } && profile.MeshLevels[^1].FadeWidth > 0;
-            Material fadeMaterial = impostorFades ? CreateImpostorMaterial(definition, true) : null;
+            Material fadeMaterial = impostorFades ? CreateImpostorMaterial(definition, true, true) : null;
+            TrackStateMaterials(prototype, hullMaterial, smallMaterial, fadeMaterial);
 
             Mesh hull = ImpostorProxy.BuildPrototypeHull(definition, _hullDetail);
             Mesh reduced = _hullDetail == ImpostorHullDetail.Low
@@ -197,11 +201,13 @@ namespace Impostors
 
             // A mesh LOD crossfades into the first level, so fading trees always meet the full hull.
             _proxyLods.Add(lods.Count);
-            AddProxyLevel(hull, definition.name + RUNTIME_PROXY_SUFFIX, Transition(_reducedHullScreenHeight));
-            AddProxyLevel(reduced, definition.name + REDUCED_PROXY_SUFFIX, Transition(_quadScreenHeight));
-            AddProxyLevel(ImpostorProxy.BuildQuad(), definition.name + QUAD_PROXY_SUFFIX, 0);
+            _proxyPrototypes.Add(prototype);
+            AddProxyLevel(hull, definition.name + RUNTIME_PROXY_SUFFIX, Transition(_reducedHullScreenHeight), hullMaterial,
+                fadeMaterial);
+            AddProxyLevel(reduced, definition.name + REDUCED_PROXY_SUFFIX, Transition(_quadScreenHeight), smallMaterial, null);
+            AddProxyLevel(ImpostorProxy.BuildQuad(), definition.name + QUAD_PROXY_SUFFIX, 0, smallMaterial, null);
 
-            void AddProxyLevel(Mesh proxy, string proxyName, float transition)
+            void AddProxyLevel(Mesh proxy, string proxyName, float transition, Material material, Material fade)
             {
                 proxy.name = proxyName;
                 proxy.hideFlags = HideFlags.HideAndDontSave;
@@ -213,7 +219,7 @@ namespace Impostors
                     PartCount = 1,
                     TransitionScreenHeight = transition,
                 });
-                RegisterPart(proxy, impostorMaterial, 0, fadeMaterial);
+                RegisterPart(proxy, material, 0, fade);
             }
         }
     }
