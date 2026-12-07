@@ -55,6 +55,9 @@ Shader "Impostors/Hemi Octahedral" {
  [HideInInspector] _UniformReflectance("Uniform reflectance",Vector)=(0.04,0.04,0.04,0.96)
  _CaptureCenter("Center",Vector)=(0,0,0,0) _CaptureRadius("Radius",Float)=1 _Frames("Frames",Float)=12 _Border("Border",Float)=0.015625 _Cutoff("Cutoff",Float)=0.5
  }
+ // Camera, depth and shadow passes compile with DXC on Vulkan (#pragma use_dxc vulkan). Their per-pixel depth uses
+ // SV_DepthLessEqual, which HLSLcc drops, disabling early depth tests for every impostor fragment; DXC keeps it as the
+ // SPIR-V DepthLess mode. Editor picking, selection and bake passes keep HLSLcc: DXC crashes on the picking pass.
  SubShader {
  Tags {"RenderPipeline"="UniversalPipeline" "Queue"="AlphaTest" "RenderType"="TransparentCutout"}
  Cull Back ZWrite On
@@ -77,6 +80,7 @@ Shader "Impostors/Hemi Octahedral" {
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
+ #pragma use_dxc vulkan
  // URP's opaque pass only keeps impostor pixels that this pass wrote, so it must never be skipped while compiling.
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
@@ -94,6 +98,7 @@ Shader "Impostors/Hemi Octahedral" {
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
+ #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
  #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
@@ -112,6 +117,7 @@ Shader "Impostors/Hemi Octahedral" {
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
+ #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
  #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
@@ -128,6 +134,7 @@ Shader "Impostors/Hemi Octahedral" {
  Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
+ #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
  #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
@@ -145,6 +152,7 @@ Shader "Impostors/Hemi Octahedral" {
  Pass {Name "ShadowCaster" Tags{"LightMode"="ShadowCaster"} ColorMask 0
  HLSLPROGRAM
  #pragma target 5.0
+ #pragma use_dxc vulkan
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
  #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE

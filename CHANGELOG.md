@@ -30,6 +30,14 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Impostor camera, depth and shadow passes compile with DXC on Vulkan, which keeps their conservative depth output
+  (`SV_DepthLessEqual` as SPIR-V `DepthLess`); HLSLcc dropped it, so the GPU shaded every hidden impostor fragment
+  before testing its depth. Impostor depth and shading passes also keep their nearest-first draw order instead of
+  URP's material sorting. On the Valley benchmark's close view the camera's GPU time fell from 66 to 54 ms, with the
+  impostor depth pass from 18 to 11.4 ms; shadow-heavy views gain about 14%. To compile with DXC, fragment stages take
+  their DOTS instance from the vertex stage and derive inverse transforms from the object-to-world matrix, since
+  impostors only have uniform scale.
+
 - Impostor view selection moved out of the vertex shader. A compute pass writes each visible impostor's view frames,
   grid position, detail and self-shadow frames once per camera, and once for the main light's shadow caster, before
   the camera's shadows render. Reduced hulls and quads read it per pixel and output only a position, instead of

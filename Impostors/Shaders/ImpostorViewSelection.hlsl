@@ -11,26 +11,27 @@ float2 HemiEncode(float3 d){d/=dot(abs(d),1);return float2(d.x+d.z,d.x-d.z)*.5+.
 float3 HemiDecode(float2 uv){float2 p=uv*2-1;float x=(p.x+p.y)*.5,z=(p.x-p.y)*.5;return normalize(float3(x,1-abs(x)-abs(z),z));}
 void FrameBasis(float3 d,out float3 r,out float3 u){r=normalize(cross(d,abs(d.y)>.999?float3(0,0,1):float3(0,1,0)));u=cross(r,d);}
 
-// A selection is one triangle of the view grid: its lower-left cell and which half of that cell it covers.
-float3 ImpostorCellFrames(float cell,bool upper,float framesPerAxis)
+// A selection is one triangle of the view grid: its lower-left cell and which half of that cell it covers (upper: 1 or
+// 0). The half is a float rather than a bool, because DXC's SPIR-V legalization crashes on bool out parameters here.
+float3 ImpostorCellFrames(float cell,float upper,float framesPerAxis)
 {
- return upper?float3(cell,cell+framesPerAxis+1,cell+framesPerAxis):float3(cell,cell+1,cell+framesPerAxis+1);
+ return upper>.5?float3(cell,cell+framesPerAxis+1,cell+framesPerAxis):float3(cell,cell+1,cell+framesPerAxis+1);
 }
 
 // The three captured views around a direction of the upper hemisphere: a grid cell, its half, and the position inside.
-void ImpostorSelectCell(float3 direction,float framesPerAxis,out float cell,out bool upper,out float2 fraction)
+void ImpostorSelectCell(float3 direction,float framesPerAxis,out float cell,out float upper,out float2 fraction)
 {
  direction.y=max(direction.y,0.00001);
  float2 grid=saturate(HemiEncode(direction))*(framesPerAxis-1);float2 corner=min(floor(grid),framesPerAxis-2);
- fraction=grid-corner;cell=corner.y*framesPerAxis+corner.x;upper=fraction.x<fraction.y;
+ fraction=grid-corner;cell=corner.y*framesPerAxis+corner.x;upper=fraction.x<fraction.y?1:0;
 }
 
 // Barycentric weights of the three views of a selection.
-float3 ImpostorCellWeights(float2 f,bool upper){return upper?float3(1-f.y,f.x,f.y-f.x):float3(1-f.x,f.x-f.y,f.y);}
+float3 ImpostorCellWeights(float2 f,float upper){return upper>.5?float3(1-f.y,f.x,f.y-f.x):float3(1-f.x,f.x-f.y,f.y);}
 
 void ImpostorSelectFrames(float3 direction,float framesPerAxis,out float3 frames,out float3 weights)
 {
- float cell;bool upper;float2 fraction;ImpostorSelectCell(direction,framesPerAxis,cell,upper,fraction);
+ float cell,upper;float2 fraction;ImpostorSelectCell(direction,framesPerAxis,cell,upper,fraction);
  frames=ImpostorCellFrames(cell,upper,framesPerAxis);weights=ImpostorCellWeights(fraction,upper);
 }
 
@@ -57,8 +58,8 @@ float ImpostorHueSeed(float3 positionWS)
 }
 
 // Instance state packing. A selection packs into 15 bits: grids have at most 128 x 128 views.
-uint ImpostorPackCell(float cell,bool upper){return ((uint)cell&16383u)|(upper?16384u:0u);}
-bool ImpostorCellUpper(uint packed){return (packed&16384u)!=0;}
+uint ImpostorPackCell(float cell,float upper){return ((uint)cell&16383u)|(upper>.5?16384u:0u);}
+float ImpostorCellUpper(uint packed){return (packed&16384u)!=0?1:0;}
 float3 ImpostorUnpackFrames(uint packed,float framesPerAxis){return ImpostorCellFrames(packed&16383u,ImpostorCellUpper(packed),framesPerAxis);}
 uint ImpostorPackHalves(float low,float high){return f32tof16(low)|(f32tof16(high)<<16);}
 float2 ImpostorUnpackHalves(uint packed){return float2(f16tof32(packed),f16tof32(packed>>16));}

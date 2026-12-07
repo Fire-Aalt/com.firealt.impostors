@@ -254,6 +254,12 @@ namespace Impostors
                 {
                     renderer.DispatchRenderer(cmd, shader, view, ref offset);
                 }
+
+                // Each culling call's ranges serve exactly one camera, so a later camera never replays them.
+                renderer._cameraRanges.Clear();
+                renderer._lightRanges.Clear();
+                renderer._cameraNeedsAllSlots = false;
+                renderer._lightNeedsAllSlots = false;
             }
 
             cmd.SetGlobalBuffer(CameraStateId, _cameraState);
@@ -318,7 +324,8 @@ namespace Impostors
             cmd.SetComputeBufferParam(shader, visibleKernel, InstancesId, instances);
             foreach (StateRange range in ranges)
             {
-                if (range.Prototype != prototype)
+                // A view's buffers can be replaced once Unity culls it again; never bind a released one.
+                if (range.Prototype != prototype || range.Visible == null || !range.Visible.IsValid())
                 {
                     continue;
                 }

@@ -74,8 +74,10 @@ namespace Impostors
                 int height = Mathf.Max(1, Mathf.RoundToInt(native.height * _scale));
                 CreateTargets(graph, native, width, height, out TextureHandle color, out TextureHandle depth);
 
+                // Impostor draws arrive nearest first, by depth bucket and then by chunk. Material sorting would interleave the
+                // buckets and waste the early depth test, which DXC's conservative depth output keeps enabled.
                 DrawingSettings drawing = RenderingUtils.CreateDrawingSettings(ShaderTag, rendering, camera, lights,
-                    SortingCriteria.CommonOpaque);
+                    SortingCriteria.None);
                 var filtering = new FilteringSettings(RenderQueueRange.opaque);
                 var parameters = new RendererListParams(rendering.cullResults, drawing, filtering);
                 AddShadePass(graph, parameters, native, width, height, color, depth, resources.cameraDepthTexture.IsValid());

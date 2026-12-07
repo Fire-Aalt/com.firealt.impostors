@@ -248,8 +248,10 @@ namespace Impostors
                     opaqueDepth = graph.CreateTexture(copyDescriptor);
                 }
 
+                // Impostor draws arrive nearest first, by depth bucket and then by chunk. Material sorting would interleave the
+                // buckets and waste the early depth test, which DXC's conservative depth output keeps enabled.
                 DrawingSettings drawing = RenderingUtils.CreateDrawingSettings(writeNormals ? DepthNormalsTag : DepthTag,
-                    rendering, camera, lights, SortingCriteria.CommonOpaque);
+                    rendering, camera, lights, SortingCriteria.None);
                 drawing.perObjectData = PerObjectData.None;
                 // Camera draw ranges carry their depth bucket as a rendering layer, so bands draw near to far. Each band
                 // tests against a fresh copy holding the nearer bands, so hidden impostor layers skip reconstruction too.

@@ -70,7 +70,7 @@ void BuildCamera(uint slot)
     float3 cameraOS = mul(worldToObject, float4(_CameraPositionWS.xyz, 1));
     float3 direction = orthographic ? normalize(mul((float3x3)worldToObject, _CameraBackWS.xyz))
         : normalize(cameraOS - _CaptureCenter.xyz);
-    float cell; bool upper; float2 fraction;
+    float cell, upper; float2 fraction;
     ImpostorSelectCell(direction, _Frames, cell, upper, fraction);
 
     float projected = _CaptureRadius * _ProjectionScale;
@@ -78,7 +78,7 @@ void BuildCamera(uint slot)
         : projected / max(length(cameraOS - _CaptureCenter.xyz), .001);
     float detail = ImpostorDetailFromPixels(pixels, _DetailFullPixels, _DetailReducedPixels);
 
-    float sunCell = 0; bool sunUpper = false; float2 sunFraction = 0; bool sunVisible = false;
+    float sunCell = 0, sunUpper = 0; float2 sunFraction = 0; bool sunVisible = false;
     if (_MainLightDirectionWS.w > .5)
     {
         float3 sun = mul((float3x3)worldToObject, _MainLightDirectionWS.xyz);
@@ -97,7 +97,7 @@ void BuildCamera(uint slot)
 void BuildLight(uint slot)
 {
     float3 direction = normalize(mul((float3x3)LoadWorldToObject(slot), _MainLightDirectionWS.xyz));
-    float cell; bool upper; float2 fraction;
+    float cell, upper; float2 fraction;
     ImpostorSelectCell(direction, _Frames, cell, upper, fraction);
     Store(slot, -direction, ImpostorPackCell(cell, upper) | PARALLEL_FLAG, fraction, 1, 0);
 }

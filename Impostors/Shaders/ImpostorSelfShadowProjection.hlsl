@@ -16,13 +16,16 @@ ImpostorSelfShadowVaryings BuildSelfShadowVaryings()
 {
     ImpostorSelfShadowVaryings result = (ImpostorSelfShadowVaryings)0;
     #if defined(_IMPOSTOR_SELF_SHADOW_VOLUME)
-    float3 direction = TransformWorldToObjectDir(_MainLightPosition.xyz, false);
+    float3 direction = mul(_MainLightPosition.xyz, (float3x3)GetObjectToWorldMatrix());
     float lengthSquared = dot(direction, direction);
     direction *= rsqrt(max(lengthSquared, 0.000001));
     float enabled = lengthSquared > 0.000001 && direction.y > 0 ? 1 : 0;
     direction.y = max(direction.y, 0.00001);
-    ImpostorSelectFrames(direction, _Frames, result.frames, result.weights);
-    result.weights *= enabled;
+    // Into locals: DXC (Vulkan) crashes when an out argument is a member of the struct this function returns.
+    float3 frames, weights;
+    ImpostorSelectFrames(direction, _Frames, frames, weights);
+    result.frames = frames;
+    result.weights = weights * enabled;
     #endif
     return result;
 }

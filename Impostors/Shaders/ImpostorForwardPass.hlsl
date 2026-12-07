@@ -1,4 +1,7 @@
 #pragma target 5.0
+// HLSLcc drops SV_DepthLessEqual on Vulkan, which turns off early depth testing for every impostor fragment. DXC keeps it
+// as the SPIR-V DepthLess execution mode, so the hardware still rejects hidden impostor fragments before shading.
+#pragma use_dxc vulkan
 #pragma multi_compile _ LOD_FADE_CROSSFADE
 #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
 #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW

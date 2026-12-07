@@ -64,6 +64,15 @@ float3 _LightDirection,_LightPosition;
 float4x4 _BakeViewProjection;
 float3 _BakeDirectionWS;
 #include "ImpostorViewSelection.hlsl"
+// Inverse transforms from the object-to-world matrix alone. Impostor instances only have positive uniform scale, so the
+// inverse is the transpose divided by the squared scale. This skips the second per-instance matrix, and DXC builds on
+// Vulkan read DOTS unity_WorldToObject wrongly in the fragment stage, which broke impostor normals and shadow coords.
+float3 ImpostorWorldToObjectDir(float3 directionWS){return normalize(mul(directionWS,(float3x3)GetObjectToWorldMatrix()));}
+float3 ImpostorWorldToObject(float3 positionWS){
+ float4x4 m=GetObjectToWorldMatrix();float3 axis=float3(m[0][0],m[1][0],m[2][0]);
+ return mul(positionWS-float3(m[0][3],m[1][3],m[2][3]),(float3x3)m)/dot(axis,axis);
+}
+float3 ImpostorObjectToWorldNormal(float3 normalOS){return normalize(mul((float3x3)GetObjectToWorldMatrix(),normalOS));}
 #include "ImpostorProxyVolume.hlsl"
 float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(p.y));float t=saturate(-n.z);n.xy+=float2(n.x>=0?-t:t,n.y>=0?-t:t);return normalize(n);}
 #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEPTH_ONLY) && !defined(IMPOSTOR_NORMALS)
@@ -99,7 +108,31 @@ nointerpolation float detail:TEXCOORD11;
 ImpostorSelfShadowVaryings selfShadow;
 #endif
 #endif
+#if defined(DOTS_INSTANCING_ON)
+// The vertex stage's DOTS instance lookup, crossfade in the top byte. See ImpostorSetupFragmentInstance.
+nointerpolation uint dotsInstance:TEXCOORD12;
+#endif
 UNITY_VERTEX_INPUT_INSTANCE_ID UNITY_VERTEX_OUTPUT_STEREO};
+
+// The fragment stage takes its instance from the vertex stage instead of repeating UNITY_SETUP_INSTANCE_ID per pixel:
+// one flat varying replaces a visibility-buffer load at every pixel. It also keeps DXC working: on Vulkan DXC crashes
+// on derivatives that follow the setup's branchy static writes, and DXC is what keeps SV_DepthLessEqual, so early depth
+// testing, alive.
+#if defined(DOTS_INSTANCING_ON)
+// Mirrors the DOTS UNITY_SETUP_INSTANCE_ID of UnityInstancing.hlsl without its branches. Impostor batches carry no
+// per-instance probe data, so SetupDOTSSHCoeffs always copies the global coefficients, and probe volumes, which read the
+// renderer bounds, are unsupported.
+void ImpostorSetupFragmentInstanceData(uint dotsInstance){
+ unity_SampledDOTSInstanceIndex=dotsInstance&0x00ffffffu;unity_SampledLODCrossfade=int(dotsInstance)>>24;
+ SetupDOTSInstanceSelectMasks();UNITY_SETUP_DOTS_MATERIAL_PROPERTY_CACHES();
+ unity_DOTS_Sampled_SHAr=real4(unity_DOTS_SHAr);unity_DOTS_Sampled_SHAg=real4(unity_DOTS_SHAg);unity_DOTS_Sampled_SHAb=real4(unity_DOTS_SHAb);
+ unity_DOTS_Sampled_SHBr=real4(unity_DOTS_SHBr);unity_DOTS_Sampled_SHBg=real4(unity_DOTS_SHBg);unity_DOTS_Sampled_SHBb=real4(unity_DOTS_SHBb);
+ unity_DOTS_Sampled_SHC=real4(unity_DOTS_SHC);unity_DOTS_Sampled_ProbesOcclusion=real4(unity_DOTS_ProbesOcclusion);
+}
+#define ImpostorSetupFragmentInstance(v) ImpostorSetupFragmentInstanceData((v).dotsInstance)
+#else
+#define ImpostorSetupFragmentInstance(v) UNITY_SETUP_INSTANCE_ID(v)
+#endif
 
 void SelectViewFrames(float3 direction,out float3 frames,out float3 weights){ImpostorSelectFrames(direction,_Frames,frames,weights);}
 
@@ -281,6 +314,9 @@ float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
 }
 Varyings Vert(Attributes v){
  Varyings o=(Varyings)0;UNITY_SETUP_INSTANCE_ID(v);UNITY_TRANSFER_INSTANCE_ID(v,o);UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
+ #if defined(DOTS_INSTANCING_ON)
+ o.dotsInstance=GetDOTSInstanceIndex()|((uint)GetDOTSInstanceCrossfadeSnorm8()<<24);
+ #endif
  // The proxy is a convex hull drawn as is: its front faces bound the surface from every direction.
  o.positionOS=v.positionOS;o.positionCS=TransformObjectToHClip(v.positionOS);
  #if defined(IMPOSTOR_USE_STATE)
@@ -297,20 +333,20 @@ Varyings Vert(Attributes v){
  #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
  o.hueVariation=ImpostorHueSeed(TransformObjectToWorld(float3(0,0,0)));
  #endif
-  float3 cameraOS=TransformWorldToObject(_WorldSpaceCameraPos);
+  float3 cameraOS=ImpostorWorldToObject(_WorldSpaceCameraPos);
  float3 direction=normalize(cameraOS-_CaptureCenter.xyz);
  o.originOS=cameraOS;o.directionOS=0;
- if(unity_OrthoParams.w>.5){direction=normalize(TransformWorldToObjectDir(UNITY_MATRIX_V[2].xyz));o.directionOS=-direction;}
+ if(unity_OrthoParams.w>.5){direction=ImpostorWorldToObjectDir(UNITY_MATRIX_V[2].xyz);o.directionOS=-direction;}
  #ifdef IMPOSTOR_SHADOW
  #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
- o.originOS=TransformWorldToObject(_LightPosition);o.directionOS=0;
+ o.originOS=ImpostorWorldToObject(_LightPosition);o.directionOS=0;
  direction=normalize(o.originOS-_CaptureCenter.xyz);
  #else
- direction=normalize(TransformWorldToObjectDir(_LightDirection));o.directionOS=-direction;
+ direction=ImpostorWorldToObjectDir(_LightDirection);o.directionOS=-direction;
  #endif
  #endif
  #ifdef IMPOSTOR_DEBUG_CAPTURE
- direction=normalize(TransformWorldToObjectDir(_BakeDirectionWS));o.directionOS=-direction;
+ direction=ImpostorWorldToObjectDir(_BakeDirectionWS);o.directionOS=-direction;
  #endif
  [branch]if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){o.positionOS=ImpostorBillboard(v.positionOS.xy,o.originOS,o.directionOS);o.positionCS=TransformObjectToHClip(o.positionOS);}
  #ifdef IMPOSTOR_SHADOW
@@ -319,7 +355,8 @@ Varyings Vert(Attributes v){
  #ifdef IMPOSTOR_DEBUG_CAPTURE
  o.positionCS=mul(_BakeViewProjection,float4(TransformObjectToWorld(o.positionOS),1));
  #endif
- SelectViewFrames(direction,o.frames,o.weights);
+ // DXC (Vulkan) crashes when an out argument is a member of the struct this function returns, so select into locals.
+ float3 frames,weights;SelectViewFrames(direction,frames,weights);o.frames=frames;o.weights=weights;
  o.detail=1;
  #ifdef IMPOSTOR_CAMERA_DETAIL
  o.detail=ImpostorDetail(cameraOS);
@@ -486,7 +523,7 @@ half3 ImpostorSubsurface(InputData data,SurfaceData surface,half3 albedo){
 #define IMPOSTOR_DEPTH SV_DepthGreaterEqual
 #endif
 void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
- UNITY_SETUP_INSTANCE_ID(v);UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
+ ImpostorSetupFragmentInstance(v);UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
  #if defined(IMPOSTOR_URP_PREPASS)
  [branch]if(_ImpostorOwnsPrepass>.5){color=0;depth=v.positionCS.z;discard;return;}
  #endif
@@ -513,7 +550,7 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
  half outputCoverage=h.outputCoverage;
  float3 ws=TransformObjectToWorld(h.positionOS);
  #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_DEPTH_ONLY)
- float3 normal=TransformObjectToWorldNormal(h.normalOS);
+ float3 normal=ImpostorObjectToWorldNormal(h.normalOS);
  #endif
  float4 cs=TransformWorldToHClip(ws);
  #ifdef IMPOSTOR_SHADOW
@@ -572,7 +609,7 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH){
  // so it can sit behind the depth the impostor casts. Look up cascaded shadows from a
  // point moved towards the light by a fraction of the capture radius to avoid acne.
  // Screen-space shadows are looked up at this pixel, so they take the surface itself.
- float3 shadowOffsetOS=MainLightScreenShadowsAvailable()?0:TransformWorldToObjectDir(_MainLightPosition.xyz)*(_ShadowReceiverBias*_CaptureRadius);
+ float3 shadowOffsetOS=MainLightScreenShadowsAvailable()?0:ImpostorWorldToObjectDir(_MainLightPosition.xyz)*(_ShadowReceiverBias*_CaptureRadius);
  data.shadowCoord=TransformWorldToShadowCoord(TransformObjectToWorld(h.positionOS+shadowOffsetOS),false);
  data.normalizedScreenSpaceUV=GetNormalizedScreenSpaceUV(v.positionCS);
  SurfaceData surface=(SurfaceData)0;
