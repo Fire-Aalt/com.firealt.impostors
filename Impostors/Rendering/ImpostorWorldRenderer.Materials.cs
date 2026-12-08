@@ -102,7 +102,7 @@ namespace Impostors
 #endif
 
         private void TrackMaterial(Material source, Material target, ImpostorDefinition definition = null,
-            bool nativeFade = false, bool vertexView = false)
+            bool nativeFade = false, bool vertexView = false, bool stripProxy = false)
         {
             var binding = new MaterialBinding
             {
@@ -114,12 +114,14 @@ namespace Impostors
                 Cutoff = definition ? definition.Cutoff : 0,
                 NativeFade = nativeFade,
                 VertexView = vertexView,
+                StripProxy = stripProxy,
             };
             _materialBindings.Add(binding);
             if (definition)
             {
                 binding.ApplyForwardPassState();
                 binding.ApplyLiveShadows();
+                binding.ApplyStripProxy();
             }
         }
 
@@ -138,6 +140,9 @@ namespace Impostors
 
             /// <summary>Draws full hulls, which read instance state per vertex rather than per pixel.</summary>
             public bool VertexView;
+
+            /// <summary>Draws strip proxies (ImpostorStripLayout).</summary>
+            public bool StripProxy;
 
             /// <summary>Copies the source material when it changed since the last copy. Returns whether it did.</summary>
             public bool Refresh()
@@ -162,11 +167,21 @@ namespace Impostors
                     ConfigureImpostorMaterial(Target, Definition);
                     ApplyForwardPassState();
                     ApplyLiveShadows();
+                    ApplyStripProxy();
                 }
 
                 Checksum = checksum;
                 Cutoff = cutoff;
                 return true;
+            }
+
+            /// <summary>Copying the source material resets the flag, so it is reapplied after every copy.</summary>
+            public void ApplyStripProxy()
+            {
+                if (Target)
+                {
+                    Target.SetFloat(ImpostorShaderProperties.StripProxy, StripProxy ? 1 : 0);
+                }
             }
 
             /// <summary>Copying the source material resets the flag, so it is reapplied after every copy.</summary>

@@ -220,6 +220,21 @@ namespace Impostors.Data
         public const string FRAMES_NAME = "_Frames";
         public static readonly int Frames = Shader.PropertyToID(FRAMES_NAME);
 
+        public const string STRIP_ROWS_NAME = "_StripRows";
+        public static readonly int StripRows = Shader.PropertyToID(STRIP_ROWS_NAME);
+
+        public const string STRIP_PIXELS_NAME = "_StripPixels";
+        public static readonly int StripPixels = Shader.PropertyToID(STRIP_PIXELS_NAME);
+
+        public const string STRIP_DISTANCES_NAME = "_StripDistances";
+        public static readonly int StripDistances = Shader.PropertyToID(STRIP_DISTANCES_NAME);
+
+        public const string STRIP_ELEVATION_NAME = "_StripElevation";
+        public static readonly int StripElevation = Shader.PropertyToID(STRIP_ELEVATION_NAME);
+
+        public const string STRIP_PROXY_NAME = "_StripProxy";
+        public static readonly int StripProxy = Shader.PropertyToID(STRIP_PROXY_NAME);
+
         public const string HAS_FRAME_RECTANGLES_NAME = "_HasFrameRectangles";
         public static readonly int HasFrameRectangles = Shader.PropertyToID(HAS_FRAME_RECTANGLES_NAME);
 

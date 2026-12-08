@@ -28,6 +28,17 @@ namespace Impostors.Data
         public string SelfShadowSourceHash;
         public int DepthFilterVersion;
 
+        /// <summary>Strip proxy rows per blend triangle (<see cref="ImpostorStripLayout"/>). Hull proxies are drawn without.</summary>
+        public Texture2D StripRows;
+        public int StripVersion;
+        public string StripSourceHash;
+
+        /// <summary>Camera strip levels the bake filled, one bit per entry of <see cref="ImpostorStripLayout.ROWS"/>.</summary>
+        public int StripLevels;
+
+        /// <summary>Lowest screen height each camera strip level was baked for.</summary>
+        public Vector4 StripScreenHeights;
+
         [SerializeReference]
         public ImpostorLodData LodData;
 
@@ -46,6 +57,9 @@ namespace Impostors.Data
 
         public bool HasValidSelfShadowVolume => SelfShadowVolume && SelfShadowSourceHash == ContentHash
             && SelfShadowLayout.IsValid(SelfShadowVolume, Frames);
+
+        public bool HasStrips => StripRows && StripVersion == ImpostorStripLayout.VERSION && StripSourceHash == ContentHash
+            && StripRows.width == ImpostorStripLayout.TEXELS && StripRows.height == ImpostorStripLayout.Triangles(Frames) * 2;
 
         public bool IsValid => BakeVersion == VERSION && Proxy && Material && BaseColor && Surface && HasReflectance && Depth
             && Radius > 0;

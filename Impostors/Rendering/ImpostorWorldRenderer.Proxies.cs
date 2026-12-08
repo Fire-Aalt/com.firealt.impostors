@@ -21,24 +21,63 @@ namespace Impostors
         /// <summary>Screen height fraction below which impostors use the camera-facing quad. About 22 pixels at 1080p.</summary>
         public const float DEFAULT_QUAD_SCREEN_HEIGHT = .02f;
 
-        /// <summary>Proxy levels registered per impostor: hull, reduced hull, quad.</summary>
-        internal const int PROXY_LEVEL_COUNT = 3;
+        /// <summary>Hull proxy levels registered per impostor: hull, reduced hull, quad.</summary>
+        internal const int HULL_LEVEL_COUNT = 3;
 
         // A zero threshold disables its level. Any visible height divided by this is far above 1.
         private const float DISABLED_TRANSITION = 1e-9f;
         private const string REDUCED_PROXY_SUFFIX = RUNTIME_PROXY_SUFFIX + " reduced";
         private const string QUAD_PROXY_SUFFIX = RUNTIME_PROXY_SUFFIX + " quad";
+        private const string STRIP_PROXY_SUFFIX = RUNTIME_PROXY_SUFFIX + " strips ";
+        private static readonly int StripFallbackId = Shader.PropertyToID("_ImpostorStripFallback");
 
         private static ImpostorHullDetail _hullDetail = ImpostorHullDetail.Medium;
         private static float _reducedHullScreenHeight = DEFAULT_REDUCED_HULL_SCREEN_HEIGHT;
         private static float _quadScreenHeight = DEFAULT_QUAD_SCREEN_HEIGHT;
         private static bool _urpPrepassDraws = true;
+        private static bool _stripProxies = true;
+        private static bool _stripFallback;
         private static bool _proxiesDirty;
         private static bool _transitionsDirty;
         private static bool _pipelineHooksRegistered;
 
-        // First LOD index of each registered impostor's proxy levels.
+        // First LOD index of each registered impostor's proxy levels, their count, and whether they are hulls.
         private readonly List<int> _proxyLods = new();
+        private readonly List<int> _proxyLevelCounts = new();
+        private readonly List<bool> _proxyHulls = new();
+
+        /// <summary>
+        /// Whether definitions with baked strip rows draw strip proxies instead of hulls. Set by the Impostors Renderer
+        /// Feature. A change rebuilds live renderers before the next frame renders.
+        /// </summary>
+        public static bool StripProxies
+        {
+            get => _stripProxies;
+            set
+            {
+                if (_stripProxies == value)
+                {
+                    return;
+                }
+
+                _stripProxies = value;
+                _proxiesDirty |= AnyRegisteredRenderer();
+            }
+        }
+
+        /// <summary>
+        /// For validation: strip proxies draw their bounding quad instead of their rows. The rows enclose everything the
+        /// quad shows, so both must render the same image.
+        /// </summary>
+        public static bool StripFallback
+        {
+            get => _stripFallback;
+            set
+            {
+                _stripFallback = value;
+                Shader.SetGlobalFloat(StripFallbackId, value ? 1 : 0);
+            }
+        }
 
         /// <summary>
         /// Plane count of the full-detail hull. Set by the Impostors Renderer Feature, which every renderer also reads
@@ -172,8 +211,14 @@ namespace Impostors
             }
 
             CompleteOutstandingViews();
-            foreach (int first in _proxyLods)
+            for (int i = 0; i < _proxyLods.Count; i++)
             {
+                if (!_proxyHulls[i])
+                {
+                    continue;
+                }
+
+                int first = _proxyLods[i];
                 RenderLod hull = _lods[first];
                 hull.TransitionScreenHeight = Transition(_reducedHullScreenHeight);
                 _lods[first] = hull;
@@ -186,6 +231,12 @@ namespace Impostors
         private void RegisterImpostorLevel(ImpostorDefinition definition, ImpostorLodData profile, int prototype,
             BatchID batch, List<RenderLod> lods)
         {
+            if (_stripProxies && definition.HasStrips)
+            {
+                RegisterStripLevels(definition, profile, prototype, batch, lods);
+                return;
+            }
+
             // Full hulls cover many pixels each, where reading instance state per pixel costs more than the vertex outputs it
             // saves. Smaller proxies cover few pixels with many vertices each, and read it per pixel. Only full hulls fade.
             Material hullMaterial = CreateImpostorMaterial(definition, vertexView: true);
@@ -201,6 +252,8 @@ namespace Impostors
 
             // A mesh LOD crossfades into the first level, so fading trees always meet the full hull.
             _proxyLods.Add(lods.Count);
+            _proxyLevelCounts.Add(HULL_LEVEL_COUNT);
+            _proxyHulls.Add(true);
             _proxyPrototypes.Add(prototype);
             AddProxyLevel(hull, definition.name + RUNTIME_PROXY_SUFFIX, Transition(_reducedHullScreenHeight), hullMaterial,
                 fadeMaterial);
@@ -221,6 +274,49 @@ namespace Impostors
                 });
                 RegisterPart(proxy, material, 0, fade);
             }
+        }
+
+        /// <summary>
+        /// Registers the baked strip levels (<see cref="ImpostorStripLayout"/>): 16, 8, 4 and 1 rows, each drawn down to the
+        /// screen height it was baked for. Every level reads instance state, and the first one fades with the last mesh LOD.
+        /// </summary>
+        private void RegisterStripLevels(ImpostorDefinition definition, ImpostorLodData profile, int prototype,
+            BatchID batch, List<RenderLod> lods)
+        {
+            Material material = CreateImpostorMaterial(definition, stripProxy: true);
+            bool impostorFades = profile is { MeshLevels: { Length: > 0 } } && profile.MeshLevels[^1].FadeWidth > 0;
+            Material fadeMaterial = impostorFades ? CreateImpostorMaterial(definition, true, stripProxy: true) : null;
+
+            TrackStateMaterials(prototype, material, material, fadeMaterial);
+
+            int first = lods.Count;
+            bool firstLevel = true;
+            for (int level = 0; level < ImpostorStripLayout.CAMERA_LEVELS; level++)
+            {
+                if ((definition.StripLevels & (1 << level)) == 0)
+                {
+                    continue;
+                }
+
+                Mesh strips = ImpostorProxy.BuildStrips(level);
+                strips.name = definition.name + STRIP_PROXY_SUFFIX + ImpostorStripLayout.ROWS[level];
+                strips.hideFlags = HideFlags.HideAndDontSave;
+                _meshes.Add(strips);
+                lods.Add(new RenderLod
+                {
+                    Batch = batch,
+                    FirstPart = _registrations.Count,
+                    PartCount = 1,
+                    TransitionScreenHeight = definition.StripScreenHeights[level],
+                });
+                RegisterPart(strips, material, 0, firstLevel ? fadeMaterial : null);
+                firstLevel = false;
+            }
+
+            _proxyLods.Add(first);
+            _proxyLevelCounts.Add(lods.Count - first);
+            _proxyHulls.Add(false);
+            _proxyPrototypes.Add(prototype);
         }
     }
 }

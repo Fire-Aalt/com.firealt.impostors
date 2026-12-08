@@ -301,12 +301,13 @@ namespace Impostors
             return new MetadataValue { NameID = property, Value = PER_INSTANCE_METADATA_FLAG | (uint)offset };
         }
 
-        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false, bool vertexView = false)
+        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false, bool vertexView = false,
+            bool stripProxy = false)
         {
             var material = new Material(definition.Material) { hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
             _materials.Add(material);
             ConfigureImpostorMaterial(material, definition);
-            TrackMaterial(definition.Material, material, definition, nativeFade, vertexView);
+            TrackMaterial(definition.Material, material, definition, nativeFade, vertexView, stripProxy);
             return material;
         }
 

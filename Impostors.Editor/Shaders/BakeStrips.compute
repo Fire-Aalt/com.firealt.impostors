@@ -1,0 +1,198 @@
+#pragma kernel Evaluate
+#pragma target 5.0
+
+// Finds where an impostor can draw anything, per blend triangle of the view grid, on the camera-facing card that strip
+// proxies are drawn on. Every thread is one card point of one sampled view: it replays the runtime coverage test of
+// ImpostorCore.hlsl (Reconstruct, PrepareView, SampleView) for each of the triangle's three frames, at every mip level,
+// depth mip and detail the runtime can pick in the level's screen-size range, and at several camera distances. A point
+// counts as shown when any frame alone reaches the coverage threshold: the runtime blends the three frames with weights
+// that sum to one, so their blend can never reach it otherwise. Shown points widen their card row's extent.
+
+Texture2DArray<float4> _BaseArray;
+Texture2DArray<float> _DepthArray;
+Texture2D<float4> _FrameRectangles;
+SamplerState sampler_LinearClamp;
+
+// Sampled instance directions (towards the viewer, object space).
+StructuredBuffer<float4> _Directions;
+// Per card row: first and last shown column. Then the largest squared card radius, view depth and horizontal radius of
+// any shown point, as float bits.
+RWStructuredBuffer<uint> _Extents;
+
+float4 _CaptureCenter;
+float4 _ProxyBoundsMin, _ProxyBoundsMax, _ProxyDiagonalMin, _ProxyDiagonalMax;
+float _CaptureRadius;
+float _Frames;
+float _Border;
+float _Threshold;
+uint _HasFrameRectangles;
+uint4 _TriangleFrames;
+// Up axis of the blend triangle's card basis: FrameBasis up of the triangle's centroid view.
+float4 _ReferenceUp;
+uint _GridSize;
+uint _ExtentsOffset;
+uint _DirectionCount;
+uint _DirectionOffset;
+float _CardExtent;
+// Inverse camera distances in units of 1/_CaptureRadius; 0 is a parallel view.
+float4 _InverseDistances[16];
+uint _DistanceCount;
+// The smallest projected capture diameter the level is drawn at, in pixels; 0 when it reaches any size.
+float _MinimumPixels;
+// Detail of every view when at least 0 (shadow casters), otherwise derived from the projected size.
+float _FixedDetail;
+float _DetailFullPixels;
+float _DetailReducedPixels;
+
+#include "../../Impostors/Shaders/ImpostorViewSelection.hlsl"
+#include "../../Impostors/Shaders/ImpostorProxyVolume.hlsl"
+
+#define DETAIL_STEP 0.125
+
+float4 FrameRectangle(uint frame)
+{
+    return _HasFrameRectangles != 0 ? _FrameRectangles.Load(int3(frame, 0, 0))
+        : float4(1 - 2 * _Border, 1 - 2 * _Border, _Border, _Border);
+}
+
+// Point sampling, like sampler_PointClamp in the runtime.
+float DepthAt(float2 uv, uint frame, int mip)
+{
+    uint width, height, elements, levels;
+    _DepthArray.GetDimensions(mip, width, height, elements, levels);
+    int2 texel = clamp((int2)floor(uv * float2(width, height)), 0, int2(width, height) - 1);
+    return _DepthArray.Load(int4(texel, frame, mip));
+}
+
+float DetailAt(float pixels)
+{
+    return _FixedDetail >= 0 ? _FixedDetail : ImpostorDetailFromPixels(pixels, _DetailFullPixels, _DetailReducedPixels);
+}
+
+bool ShownFrame(uint frame, float3 origin, float3 ray, out float3 hit)
+{
+    hit = 0;
+    float3 d = HemiDecode(float2(frame % (uint)_Frames, frame / (uint)_Frames) / (_Frames - 1));
+    float3 right, up;
+    FrameBasis(d, right, up);
+    float4 rect = FrameRectangle(frame);
+    float denominator = dot(ray, d);
+    denominator = abs(denominator) < .0001 ? -.0001 : denominator;
+    float time = dot(_CaptureCenter.xyz - origin, d) / denominator;
+    float3 p = origin + ray * time - _CaptureCenter.xyz;
+    float2 uv0 = (float2(dot(p, right), dot(p, up)) / (_CaptureRadius * 2) + .5) * rect.xy + rect.zw;
+
+    uint width, height, elements, coverageLevels, depthWidth, depthHeight, depthLevels;
+    _BaseArray.GetDimensions(0, width, height, elements, coverageLevels);
+    _DepthArray.GetDimensions(0, depthWidth, depthHeight, elements, depthLevels);
+    // Texels per pixel at mip 0 for a projected diameter of P pixels: width * scale / P. Coverage reads stop at the mip
+    // where a frame spans IMPOSTOR_COVERAGE_TEXELS (16); depth reads use half the coverage gradient.
+    float scale = max(rect.x, rect.y) * width;
+    float cap = log2(width / 16.0);
+    float coarsest = _MinimumPixels > 0 ? min(log2(scale / _MinimumPixels), cap) : cap;
+    float depthOffset = log2((float)depthWidth / width) - 1;
+    int lastMip = min((int)ceil(coarsest), (int)coverageLevels - 1);
+    for (int mip = 0; mip <= lastMip; mip++)
+    {
+        // Trilinear reads use this mip for every lambda within one level of it.
+        float low = mip == 0 ? -16 : mip - 1;
+        float high = min(coarsest, mip + 1);
+        int firstDepth = clamp((int)round(low + depthOffset), 0, (int)depthLevels - 1);
+        int lastDepth = clamp((int)round(high + depthOffset), 0, (int)depthLevels - 1);
+        float detailHigh = DetailAt(scale / exp2(low));
+        float detailLow = high >= cap - .001 ? DetailAt(_MinimumPixels) : DetailAt(scale / exp2(high));
+        int detailSteps = (int)ceil((detailHigh - detailLow) / DETAIL_STEP);
+        for (int depthMip = firstDepth; depthMip <= lastDepth; depthMip++)
+        {
+            float depth = DepthAt(uv0, frame, depthMip);
+            if (!(depth > 0.00002))
+            {
+                continue;
+            }
+
+            float t = time + ((depth * 2 - 1) * _CaptureRadius) / denominator;
+            float3 q = origin + ray * t - _CaptureCenter.xyz;
+            float2 corrected = (float2(dot(q, right), dot(q, up)) / (_CaptureRadius * 2) + .5) * rect.xy + rect.zw;
+            for (int step = 0; step <= detailSteps; step++)
+            {
+                float detail = detailSteps > 0 ? lerp(detailLow, detailHigh, step / (float)detailSteps) : detailHigh;
+                float2 uv = lerp(uv0, corrected, detail);
+                if (any(uv < _Border) || any(uv > 1 - _Border))
+                {
+                    continue;
+                }
+
+                float surface = DepthAt(uv, frame, depthMip);
+                if (!(surface > 0.00002))
+                {
+                    continue;
+                }
+
+                float alpha = _BaseArray.SampleLevel(sampler_LinearClamp, float3(uv, frame), mip).a;
+                if (alpha >= _Threshold)
+                {
+                    hit = origin + ray * (time + ((surface * 2 - 1) * _CaptureRadius) / denominator) - _CaptureCenter.xyz;
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+[numthreads(8, 8, 1)]
+void Evaluate(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _GridSize || id.y >= _GridSize || id.z >= _DirectionCount)
+    {
+        return;
+    }
+
+    // Matches ImpostorStripCorner in ImpostorCore.hlsl: card on the bounds' near support plane, axes from the triangle's
+    // reference up, units of the capture radius around the capture center.
+    float3 toward = _Directions[_DirectionOffset + id.z].xyz;
+    float3 up = normalize(_ReferenceUp.xyz - toward * dot(_ReferenceUp.xyz, toward));
+    float3 right = cross(toward, up);
+    float3 boxCenter = (_ProxyBoundsMin.xyz + _ProxyBoundsMax.xyz) * .5 - _CaptureCenter.xyz;
+    float3 boxExtents = max(_ProxyBoundsMax.xyz - _ProxyBoundsMin.xyz, 0) * .5;
+    float support = dot(boxCenter, toward) + dot(abs(toward), boxExtents);
+    float2 card = ((float2(id.xy) + .5) / _GridSize * 2 - 1) * _CardExtent;
+    float3 position = _CaptureCenter.xyz + toward * support + (right * card.x + up * card.y) * _CaptureRadius;
+
+    for (uint k = 0; k < _DistanceCount; k++)
+    {
+        float inverse = _InverseDistances[k >> 2][k & 3];
+        float3 origin, ray;
+        if (inverse <= 0)
+        {
+            ray = -toward;
+            origin = position - ray * (_CaptureRadius * 4);
+        }
+        else
+        {
+            origin = _CaptureCenter.xyz + toward * (_CaptureRadius / inverse);
+            ray = normalize(position - origin);
+        }
+
+        float2 interval = IntersectProxyVolume(origin, ray);
+        if (interval.y <= max(interval.x, 0))
+        {
+            continue;
+        }
+
+        float3 hit;
+        if (ShownFrame(_TriangleFrames.x, origin, ray, hit) || ShownFrame(_TriangleFrames.y, origin, ray, hit)
+            || ShownFrame(_TriangleFrames.z, origin, ray, hit))
+        {
+            uint row = _ExtentsOffset + id.y * 2;
+            InterlockedMin(_Extents[row], id.x);
+            InterlockedMax(_Extents[row + 1], id.x);
+            uint extra = _ExtentsOffset + _GridSize * 2;
+            InterlockedMax(_Extents[extra], asuint(dot(card, card)));
+            InterlockedMax(_Extents[extra + 1], asuint(abs(dot(hit, toward)) / _CaptureRadius));
+            InterlockedMax(_Extents[extra + 2], asuint(length(hit.xz) / _CaptureRadius));
+            return;
+        }
+    }
+}

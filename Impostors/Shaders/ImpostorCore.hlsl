@@ -48,9 +48,14 @@ float _SubsurfaceScatteringStrength, _SubsurfaceScatteringRoughness, _Subsurface
 float _ShadowReceiverBias;
 float _ImpostorLiveShadows;
 float _ImpostorStateOffset;
+float4 _StripPixels, _StripDistances;
+float _StripElevation;
+// 1 on materials that draw strip proxies (ImpostorWorldRenderer.RegisterStripLevels).
+float _StripProxy;
 CBUFFER_END
 bool ImpostorCastsLiveShadows() { return _ImpostorLiveShadows > .5; }
 TEXTURE2D(_FrameRectangles);SAMPLER(sampler_FrameRectangles);
+TEXTURE2D_HALF(_StripRows);
 TEXTURE2D_ARRAY(_BaseArray);SAMPLER(sampler_BaseArray);
 TEXTURE2D_ARRAY(_SurfaceArray);SAMPLER(sampler_SurfaceArray);
 TEXTURE2D_ARRAY(_ReflectanceArray);SAMPLER(sampler_ReflectanceArray);
@@ -287,7 +292,7 @@ float ImpostorDetail(float3 cameraOS)
 float4 LoadViewRectangle(float frame)
 {
  float4 rectangle=float4(1-2*_Border,1-2*_Border,_Border,_Border);
- if(_HasFrameRectangles>.5)rectangle=SAMPLE_TEXTURE2D_LOD(_FrameRectangles,sampler_FrameRectangles,float2((frame+.5)/(_Frames*_Frames),.5),0);
+ if(_HasFrameRectangles>.5)rectangle=LOAD_TEXTURE2D(_FrameRectangles,uint2((uint)frame,0));
  return rectangle;
 }
 
@@ -372,6 +377,75 @@ float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
  float2 halfSize=float2(dot(abs(right),extents),dot(abs(up),extents))*1.01;
  return center+toward*dot(abs(toward),extents)+right*(corner.x*halfSize.x)+up*(corner.y*halfSize.y);
 }
+// Strip proxy corners (ImpostorStripLayout, ImpostorProxy.BuildStrips) carry this object-space z plus their row texel and
+// (their shadow caster row texel + 1) * IMPOSTOR_STRIP_SHADOW_STRIDE, and their side and top in x and y.
+#define IMPOSTOR_STRIP_MARKER 131072.0
+#define IMPOSTOR_STRIP_SHADOW_STRIDE 64u
+#define IMPOSTOR_STRIP_NONE 0xffffu
+// Camera rows baked at the cutoff, for passes that clip there (ImpostorStripLayout.CLIP_OFFSET).
+#if !defined(IMPOSTOR_COVERAGE_MASK) && !defined(IMPOSTOR_SHADOW)
+#define IMPOSTOR_STRIP_PASS_OFFSET 34u
+#else
+#define IMPOSTOR_STRIP_PASS_OFFSET 0u
+#endif
+// Validation: strips draw their bounding quad instead (ImpostorWorldRenderer.StripFallback).
+float _ImpostorStripFallback;
+// |P[1][1]| * camera target height, shared by every camera pass of a frame (ImpostorWorldRenderer.DispatchInstanceState).
+float _ImpostorProjectionScale;
+uint ImpostorStripLevel(uint texel){return texel<16u?0u:texel<24u?1u:texel<28u?2u:3u;}
+uint ImpostorStripOffset(uint level){return level==0u?0u:level==1u?16u:level==2u?24u:28u;}
+uint ImpostorStripRowCount(uint level){return level==0u?16u:level==1u?8u:level==2u?4u:1u;}
+// Places a strip proxy corner on its row of the camera-facing card, on the near support plane of ImpostorBillboard. The
+// row's edges were baked (ImpostorStripBaker) to enclose everything the impostor can draw from the instance's blend triangle, for the camera distances and screen sizes its level is drawn at. The vertex
+// shader checks those bounds: a level drawn at coarser mips than it was baked for reads a coarser level's rows, and
+// views nearer than baked, from far below the horizon or from punctual lights draw the bounding quad on the first row.
+// Returns false for rows that are empty or unused here; all four corners of such a row agree, so its triangles collapse.
+bool ImpostorStripCorner(float3 marker,float3 originOS,float3 directionOS,uint packedCell,out float3 positionOS){
+ float3 center=_CaptureCenter.xyz;positionOS=center;
+ bool parallel=dot(directionOS,directionOS)>.5;
+ float3 toward=parallel?-directionOS:normalize(originOS-center);
+ uint code=(uint)(marker.z-IMPOSTOR_STRIP_MARKER+.5);
+ uint texel=code%IMPOSTOR_STRIP_SHADOW_STRIDE,shadowTexel=code/IMPOSTOR_STRIP_SHADOW_STRIDE;
+ uint level=ImpostorStripLevel(texel);
+ bool firstRow=texel==ImpostorStripOffset(level);
+ bool fallback=_ImpostorStripFallback>.5||toward.y<_StripElevation;
+ #if defined(IMPOSTOR_SHADOW)
+ #if defined(_CASTING_PUNCTUAL_LIGHT_SHADOW)
+ fallback=true;
+ #endif
+ // Shadow caster rows are baked for parallel rays at every mip.
+ texel=shadowTexel>0u?shadowTexel-1u:IMPOSTOR_STRIP_NONE;
+ #else
+ float scale=_ImpostorProjectionScale>0?_ImpostorProjectionScale:abs(UNITY_MATRIX_P[1][1])*_ScaledScreenParams.y;
+ float distance=length(originOS-center);
+ float pixels=_CaptureRadius*scale*(parallel?length(GetObjectToWorldMatrix()[0].xyz):rcp(max(distance,.001)));
+ fallback=fallback||(!parallel&&distance<_StripDistances[level]*_CaptureRadius);
+ uint row=texel-ImpostorStripOffset(level);
+ [unroll]for(uint i=0;i<3u;i++){
+  if(level<3u&&pixels<_StripPixels[level]){level++;texel=row<ImpostorStripRowCount(level)?ImpostorStripOffset(level)+row:IMPOSTOR_STRIP_NONE;}
+ }
+ #endif
+ [branch]if(fallback){positionOS=ImpostorBillboard(marker.xy*2-1,originOS,directionOS);return firstRow;}
+ if(texel==IMPOSTOR_STRIP_NONE)return false;
+ uint frames=(uint)_Frames,cells=frames-1u,cell=packedCell&16383u,cellX=cell%frames,cellY=cell/frames;
+ bool upperHalf=(packedCell&16384u)!=0u;
+ uint blendTriangle=(cellY*cells+cellX)*2u+(upperHalf?1u:0u);
+ if(toward.y<0)blendTriangle+=cells*cells*2u;
+ float4 bounds=LOAD_TEXTURE2D(_StripRows,uint2(texel+IMPOSTOR_STRIP_PASS_OFFSET,blendTriangle));
+ if(!(bounds.x<=bounds.y))return false;
+ // The card's up axis is the projected FrameBasis up of the triangle's centroid view (ImpostorStripBaker.ReferenceUp).
+ float2 middle=float2(cellX,cellY)+(upperHalf?float2(1,2):float2(2,1))/3;
+ float3 referenceRight,referenceUp;FrameBasis(HemiDecode(middle/(_Frames-1)),referenceRight,referenceUp);
+ float3 up=normalize(referenceUp-toward*dot(referenceUp,toward)),right=cross(toward,up);
+ float3 boxCenter=(_ProxyBoundsMin.xyz+_ProxyBoundsMax.xyz)*.5-center,extents=max(_ProxyBoundsMax.xyz-_ProxyBoundsMin.xyz,0)*.5;
+ float support=dot(boxCenter,toward)+dot(abs(toward),extents);
+ // Rows never need to reach past the bounding quad, which encloses the volume on its own.
+ float2 boxOffset=float2(dot(boxCenter,right),dot(boxCenter,up))/_CaptureRadius;
+ float2 boxHalf=float2(dot(abs(right),extents),dot(abs(up),extents))*(1.01/_CaptureRadius);
+ float2 corner=clamp(float2(marker.x>.5?bounds.y:bounds.x,marker.y>.5?bounds.w:bounds.z),boxOffset-boxHalf,boxOffset+boxHalf);
+ positionOS=center+toward*support+(right*corner.x+up*corner.y)*_CaptureRadius;
+ return true;
+}
 #if !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS)
 #define IMPOSTOR_THINNING
 // x: distance at which far trees start thinning out, 0 when off. y: the start moves out to at least y times the camera's
@@ -408,7 +482,11 @@ Varyings Vert(Attributes v){
  #if defined(IMPOSTOR_USE_STATE)
  [branch]if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){
   float3 originOS,directionOS;LoadInstanceViewer(originOS,directionOS);
-  o.positionOS=ImpostorBillboard(v.positionOS.xy,originOS,directionOS);
+  [branch]if(v.positionOS.z>IMPOSTOR_STRIP_MARKER*.75){
+   float3 corner;
+   if(!ImpostorStripCorner(v.positionOS,originOS,directionOS,IMPOSTOR_STATE_BUFFER[ImpostorStateIndex()].w&32767u,corner)){o.positionCS=0;return o;}
+   o.positionOS=corner;
+  }else o.positionOS=ImpostorBillboard(v.positionOS.xy,originOS,directionOS);
   o.positionCS=TransformObjectToHClip(o.positionOS);
  }
  #ifdef IMPOSTOR_SHADOW
@@ -434,7 +512,12 @@ Varyings Vert(Attributes v){
  #ifdef IMPOSTOR_DEBUG_CAPTURE
  direction=ImpostorWorldToObjectDir(_BakeDirectionWS);o.directionOS=-direction;
  #endif
- [branch]if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){o.positionOS=ImpostorBillboard(v.positionOS.xy,o.originOS,o.directionOS);o.positionCS=TransformObjectToHClip(o.positionOS);}
+ [branch]if(v.positionOS.z>IMPOSTOR_STRIP_MARKER*.75){
+  float stripCell,stripUpper;float2 stripFraction;ImpostorSelectCell(direction,_Frames,stripCell,stripUpper,stripFraction);
+  float3 corner;
+  if(!ImpostorStripCorner(v.positionOS,o.originOS,o.directionOS,ImpostorPackCell(stripCell,stripUpper),corner)){Varyings collapsed=(Varyings)0;return collapsed;}
+  o.positionOS=corner;o.positionCS=TransformObjectToHClip(o.positionOS);
+ }else if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){o.positionOS=ImpostorBillboard(v.positionOS.xy,o.originOS,o.directionOS);o.positionCS=TransformObjectToHClip(o.positionOS);}
  #ifdef IMPOSTOR_SHADOW
  o.positionCS=ApplyShadowClamping(o.positionCS);
  #endif
@@ -555,6 +638,9 @@ void AccumulateView(ImpostorView view,float surfaceFocus,float nearestHit,float 
 float2 ImpostorViewRay(float3 positionOS,ImpostorInstanceView iv,out float3 origin,out float3 ray){
  origin=iv.originOS;ray=normalize(positionOS-origin);
  if(dot(iv.directionOS,iv.directionOS)>.5){ray=iv.directionOS;origin=positionOS-ray*(_CaptureRadius*4);}
+ // A strip lies on the bounding box's near support plane, in front of the whole volume, and its rows were baked to
+ // drop every ray that misses it (BakeStrips.compute). Its fragments start on the strip and skip the 14-plane test.
+ [branch]if(_StripProxy>.5)return float2(dot(positionOS-origin,ray),1e20);
  return IntersectProxyVolume(origin,ray);
 }
 Hit Reconstruct(float3 positionOS,float3 centroidOS,ImpostorInstanceView iv){

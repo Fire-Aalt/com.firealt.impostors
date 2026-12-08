@@ -50,6 +50,7 @@ namespace Impostors
         private static readonly int CameraBackId = Shader.PropertyToID("_CameraBackWS");
         private static readonly int MainLightDirectionId = Shader.PropertyToID("_MainLightDirectionWS");
         private static readonly int ProjectionScaleId = Shader.PropertyToID("_ProjectionScale");
+        private static readonly int GlobalProjectionScaleId = Shader.PropertyToID("_ImpostorProjectionScale");
 
         private static GraphicsBuffer _cameraState;
         private static GraphicsBuffer _lightState;
@@ -131,6 +132,8 @@ namespace Impostors
         {
             _stateMaterials.Clear();
             _proxyPrototypes.Clear();
+            _proxyLevelCounts.Clear();
+            _proxyHulls.Clear();
             _cameraRanges.Clear();
             _lightRanges.Clear();
             _rangesPass = -1;
@@ -196,7 +199,7 @@ namespace Impostors
         {
             for (int i = 0; i < _proxyLods.Count; i++)
             {
-                if (lod >= _proxyLods[i] && lod < _proxyLods[i] + PROXY_LEVEL_COUNT)
+                if (lod >= _proxyLods[i] && lod < _proxyLods[i] + _proxyLevelCounts[i])
                 {
                     return _proxyPrototypes[i];
                 }
@@ -214,6 +217,8 @@ namespace Impostors
         /// </summary>
         internal static bool DispatchInstanceState(CommandBuffer cmd, in InstanceStateView view)
         {
+            // Strip proxies pick their rows by projected size; every camera pass must agree, so they read this value.
+            cmd.SetGlobalFloat(GlobalProjectionScaleId, view.ProjectionScale);
             ComputeShader shader = StateShader;
             if (!shader || !SystemInfo.supportsComputeShaders)
             {

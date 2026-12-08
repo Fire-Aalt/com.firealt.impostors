@@ -94,6 +94,11 @@ namespace Impostors
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
         public bool OcclusionCulling;
 
+        [Tooltip("Impostors whose definition has baked strip rows draw as camera-facing strips cut to the outline of the "
+            + "current view, with 16, 8, 4 and 1 rows at the screen heights they were baked for. The hull settings below apply "
+            + "to definitions without strips, or to every definition when this is off. Changing it rebuilds live renderers.")]
+        public bool StripProxies = true;
+
         [Tooltip("Plane count of the convex hull a large impostor is drawn as. Low is about 44 triangles, Medium 84 and High "
             + "300 for a conifer; each step down covers a few percent more empty pixels. Changing it rebuilds live renderers.")]
         public ImpostorHullDetail HullDetail = ImpostorHullDetail.Medium;
@@ -299,6 +304,7 @@ namespace Impostors
 
         private void ApplyGlobalSettings()
         {
+            ImpostorWorldRenderer.StripProxies = StripProxies;
             ImpostorWorldRenderer.HullDetail = HullDetail;
             ImpostorWorldRenderer.ReducedHullScreenHeight = ReducedHullBelow;
             ImpostorWorldRenderer.QuadScreenHeight = QuadBelow;

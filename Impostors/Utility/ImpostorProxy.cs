@@ -24,6 +24,7 @@ namespace Impostors
         /// by x and y, on a quad that faces the viewer and covers the baked volume. Must match ImpostorCore.hlsl.
         /// </summary>
         public const float BILLBOARD_MARKER = 65536;
+        private const string STRIPS_NAME = "Impostor strips";
         private static readonly float[] HULL_LOW = { -30, 12 };
         private static readonly float[] HULL_MEDIUM = { -30, 10, 25 };
         private static readonly float[] HULL_HIGH = { -60, -30, 0, 6, 12, 20, 32, 50, 70 };
@@ -144,6 +145,44 @@ namespace Impostors
                 new Vector3(1, 1, BILLBOARD_MARKER), new Vector3(-1, 1, BILLBOARD_MARKER),
             });
             mesh.SetTriangles(new[] { 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 }, 0, false);
+            // Positions are only markers; entity bounds drive culling.
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Builds the strip proxy of a camera level (<see cref="ImpostorStripLayout"/>): one quad per row, four vertices each,
+        /// which the vertex shader moves onto the row's baked edges. Each corner carries its side in x, its top in y, and in
+        /// z the marker plus its row texel and its shadow caster row texel.
+        /// </summary>
+        public static Mesh BuildStrips(int level)
+        {
+            int rows = ImpostorStripLayout.ROWS[level];
+            int offset = ImpostorStripLayout.OFFSETS[level];
+            var vertices = new Vector3[rows * 4];
+            var triangles = new int[rows * 12];
+            for (int row = 0; row < rows; row++)
+            {
+                int shadow = level == ImpostorStripLayout.CAMERA_LEVELS - 1 ? ImpostorStripLayout.SHADOW_ONE
+                    : row < 4 ? ImpostorStripLayout.SHADOW_FOUR + row : -1;
+                float code = ImpostorStripLayout.MARKER + offset + row + (shadow + 1) * ImpostorStripLayout.SHADOW_STRIDE;
+                int v = row * 4;
+                vertices[v] = new Vector3(0, 0, code);
+                vertices[v + 1] = new Vector3(1, 0, code);
+                vertices[v + 2] = new Vector3(1, 1, code);
+                vertices[v + 3] = new Vector3(0, 1, code);
+                // Both windings, like the quad: one always faces the viewer, the other is culled.
+                int t = row * 12;
+                int[] indices = { 0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2 };
+                for (int i = 0; i < indices.Length; i++)
+                {
+                    triangles[t + i] = v + indices[i];
+                }
+            }
+
+            var mesh = new Mesh { name = STRIPS_NAME };
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0, false);
             // Positions are only markers; entity bounds drive culling.
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one);
             return mesh;
