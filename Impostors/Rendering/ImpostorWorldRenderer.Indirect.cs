@@ -42,6 +42,7 @@ namespace Impostors
         // Marks Unity's own culling calls, which are the only ones followed by a finished-culling callback.
         private static readonly IntPtr EngineCullingContext = new(1);
         private static readonly ProfilerMarker FinishMarker = new("Impostors.FinishIndirect");
+        private static readonly ProfilerMarker BeginMarker = new("Impostors.BeginIndirect");
 
         private readonly int[] _expectedVisible = new int[2];
         private readonly int[] _expectedCommands = new int[2];
@@ -113,8 +114,11 @@ namespace Impostors
 
             int biggestUpload = CullingViewScratch.MASKS_PER_WORK_ITEM * ChunkVisibilityMask.CAPACITY * sizeof(int);
             int argumentBytes = GraphicsBuffer.IndirectDrawIndexedArgs.size;
-            buffers.VisibleWriter = buffers.VisibleUploader.Begin(visible * sizeof(int), biggestUpload, operations);
-            buffers.ArgumentWriter = buffers.ArgumentUploader.Begin(commands * argumentBytes, argumentBytes, commands);
+            using (BeginMarker.Auto())
+            {
+                buffers.VisibleWriter = buffers.VisibleUploader.Begin(visible * sizeof(int), biggestUpload, operations);
+                buffers.ArgumentWriter = buffers.ArgumentUploader.Begin(commands * argumentBytes, argumentBytes, commands);
+            }
             buffers.Uploading = true;
 
             target->Available = true;
@@ -185,6 +189,12 @@ namespace Impostors
             int retainedFrames = SparseUploader.NumFramesInFlight + 2;
             int retained = (_expectedVisible[slot] + _expectedVisible[slot] / 4) * sizeof(int) * retainedFrames;
             buffers.VisibleUploader.PruneUploadBufferPoolOnFrameCleanup(retained);
+
+            // A frame with many culling passes keeps every pass's upload buffers until its fence passes, so trim the
+            // argument pool back too.
+            int retainedArguments = math.max(MINIMUM_ARGUMENT_CAPACITY, _expectedCommands[slot] * 2)
+                * GraphicsBuffer.IndirectDrawIndexedArgs.size * retainedFrames;
+            buffers.ArgumentUploader.PruneUploadBufferPoolOnFrameCleanup(retainedArguments);
         }
 
         /// <summary>GPU buffers and uploaders that one view's indirect draws read from.</summary>

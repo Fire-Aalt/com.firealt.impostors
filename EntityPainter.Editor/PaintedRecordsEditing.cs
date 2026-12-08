@@ -1,15 +1,27 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using UnityEditor;
 using UnityEngine;
 
 namespace EntityPainter.Editor
 {
     /// <summary>
-    /// Edits the packed arrays of a <see cref="PaintedEntities"/> component. Callers record Undo before calling.
+    /// Edits the packed arrays of a <see cref="PaintedEntities"/> component. Callers call <see cref="RecordUndo"/>
+    /// before calling.
     /// </summary>
     internal static class PaintedRecordsEditing
     {
+        /// <summary>
+        /// Records <paramref name="target"/> for Undo as a complete snapshot. <see cref="Undo.RecordObject"/> would store a
+        /// per-element diff of the record bytes, and an edit shifts every later record, so undoing a stroke would replay
+        /// one property modification per shifted byte: seconds for a few thousand instances. A snapshot restores in one copy.
+        /// </summary>
+        public static void RecordUndo(PaintedEntities target, string name)
+        {
+            Undo.RegisterCompleteObjectUndo(target, name);
+        }
+
         public static ReadOnlySpan<PaintedRecord> AsRecords(byte[] bytes)
         {
             return MemoryMarshal.Cast<byte, PaintedRecord>(bytes);

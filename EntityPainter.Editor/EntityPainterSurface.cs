@@ -35,14 +35,15 @@ namespace EntityPainter.Editor
 
         /// <summary>
         /// Drops a point scattered on the brush plane onto the surface along <paramref name="normal"/>, within
-        /// <paramref name="reach"/> on either side. Falls back to picking through the Scene view camera.
+        /// <paramref name="radius"/> on either side. Fails when the surface there lies outside the brush sphere around
+        /// <paramref name="center"/>, such as the ground below the edge of a cliff or a box.
         /// </summary>
-        public static bool TryProject(Vector3 origin, Vector3 normal, float reach, int layers, out Vector3 point,
-            out Vector3 surfaceNormal)
+        public static bool TryProject(Vector3 center, Vector3 origin, Vector3 normal, float radius, int layers,
+            out Vector3 point, out Vector3 surfaceNormal)
         {
-            var ray = new Ray(origin + normal * reach, -normal);
-            return Raycast(ray, reach * 2f, layers, out point, out surfaceNormal)
-                || TryPick(HandleUtility.WorldToGUIPoint(origin), layers, out point, out surfaceNormal);
+            var ray = new Ray(origin + normal * radius, -normal);
+            return Raycast(ray, radius * 2f, layers, out point, out surfaceNormal)
+                && (point - center).sqrMagnitude <= radius * radius;
         }
 
         private static bool Raycast(Ray ray, float maxDistance, int layers, out Vector3 point, out Vector3 normal)
@@ -95,7 +96,8 @@ namespace EntityPainter.Editor
                     {
                         closest = meshHit.distance;
                         point = meshHit.point;
-                        normal = meshHit.normal;
+                        // The internal raycast transforms the normal by the object's scale without renormalizing it.
+                        normal = meshHit.normal.normalized;
                         found = true;
                     }
                 }

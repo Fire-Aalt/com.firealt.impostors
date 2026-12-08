@@ -36,10 +36,16 @@ namespace Impostors
         {
             public Stack<int> m_Buffers;
 
+            // Passes once the GPU has run this frame's copy dispatches, so its upload buffers can be locked again.
+            public GraphicsFence m_Fence;
+            public bool m_Fenced;
+
             public FrameData()
             {
                 m_Buffers = new Stack<int>();
             }
+
+            public bool IsComplete => !m_Fenced || m_Fence.passed;
         }
 
         Stack<FrameData> m_FreeFrameData;
@@ -207,20 +213,31 @@ namespace Impostors
             }
         }
 
+        /// <summary>
+        /// Returns the upload buffers of every committed frame the GPU has finished with to the pool.
+        /// </summary>
+        /// <remarks>
+        /// On Vulkan, <see cref="GraphicsBuffer.LockBufferForWrite{T}"/> blocks until the GPU no longer reads the buffer.
+        /// A buffer whose readers are still unsubmitted in the current frame never gets there, so locking it deadlocks
+        /// the main thread. Counting commits cannot tell when that is safe: the Editor culls one view many times within
+        /// a frame. Each frame's buffers are therefore fenced after their copy dispatches and recycled only once the
+        /// fence has passed. Fences pass in submission order, so recovery stops at the first unfinished frame.
+        /// </remarks>
         private void RecoverBuffers()
         {
             int numFree = 0;
-
-            // Count frames instead of using async readback to determine completion, because
-            // using async readback prevents Unity from letting the device idle, which is really
-            // bad for power usage.
-            // Add 1 to the device frame count to account for two frames overlapping on
-            // CPU side before reaching the GPU.
-            int maxBufferedFrames = NumFramesInFlight + 1;
-
-            // If we have more buffered frames than the maximum, free all the excess
-            if (m_FrameData.Count > maxBufferedFrames)
-                numFree = m_FrameData.Count - maxBufferedFrames;
+            if (SystemInfo.supportsGraphicsFence)
+            {
+                while (numFree < m_FrameData.Count && m_FrameData[numFree].IsComplete)
+                {
+                    numFree++;
+                }
+            }
+            else if (m_FrameData.Count > NumFramesInFlight + 1)
+            {
+                // Without fences, fall back to counting frames.
+                numFree = m_FrameData.Count - (NumFramesInFlight + 1);
+            }
 
             for (int i = 0; i < numFree; ++i)
             {
@@ -229,6 +246,8 @@ namespace Impostors
                     var buffer = m_FrameData[i].m_Buffers.Pop();
                     m_UploadBufferPool.PutBufferId(buffer);
                 }
+
+                m_FrameData[i].m_Fenced = false;
                 m_FreeFrameData.Push(m_FrameData[i]);
             }
 
@@ -360,6 +379,13 @@ namespace Impostors
                     graphicsBuffer.UnlockBufferAfterWrite<byte>(0);
                     m_UploadBufferPool.PutBufferId(graphicsBufferID);
                 }
+            }
+
+            if (frameData.m_Buffers.Count > 0 && SystemInfo.supportsGraphicsFence)
+            {
+                frameData.m_Fence = Graphics.CreateGraphicsFence(GraphicsFenceType.CPUSynchronisation,
+                    SynchronisationStageFlags.ComputeProcessing);
+                frameData.m_Fenced = true;
             }
 
             m_FrameData.Add(frameData);

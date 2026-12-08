@@ -377,7 +377,7 @@ namespace EntityPainter.Editor
                         string.Format(CLEAR_MESSAGE, _target.InstanceCount, _target.name), CLEAR_CONFIRM, CANCEL))
                 {
                     CancelStroke();
-                    Undo.RecordObject(_target, CLEAR_UNDO);
+                    PaintedRecordsEditing.RecordUndo(_target, CLEAR_UNDO);
                     PaintedRecordsEditing.Clear(_target);
                     _target.FormatVersion = PaintedEntities.FORMAT_VERSION;
                     EditorUtility.SetDirty(_target);

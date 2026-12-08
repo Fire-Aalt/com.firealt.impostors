@@ -105,7 +105,7 @@ namespace EntityPainter.Editor
                 return false;
             }
 
-            Undo.RecordObject(_target, IsErase ? ERASE_UNDO : PAINT_UNDO);
+            PaintedRecordsEditing.RecordUndo(_target, IsErase ? ERASE_UNDO : PAINT_UNDO);
             if (IsErase)
             {
                 PaintedRecordsEditing.Remove(_target, _removed, _removedCount);
@@ -145,7 +145,7 @@ namespace EntityPainter.Editor
                 if (System.Array.IndexOf(_target.Prototypes, slot.Prefab) < 0 && !recorded)
                 {
                     // New prototypes are registered at once, so their prefabs bake and preview during the stroke.
-                    Undo.RecordObject(_target, PAINT_UNDO);
+                    PaintedRecordsEditing.RecordUndo(_target, PAINT_UNDO);
                     recorded = true;
                 }
 
@@ -173,7 +173,7 @@ namespace EntityPainter.Editor
                 {
                     Vector2 offset = Random.insideUnitCircle * radius;
                     Vector3 scattered = point + tangent * offset.x + bitangent * offset.y;
-                    if (!EntityPainterSurface.TryProject(scattered, normal, radius, _brush.SurfaceLayers, out position,
+                    if (!EntityPainterSurface.TryProject(point, scattered, normal, radius, _brush.SurfaceLayers, out position,
                             out surfaceNormal))
                     {
                         continue;
