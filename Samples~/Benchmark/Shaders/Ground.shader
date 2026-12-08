@@ -45,7 +45,40 @@ Shader "Impostors/Ground"
             }
             ENDHLSL
         }
+        // Depth priming runs the opaque pass with an Equal depth test, so the ground must also draw into URP's prepasses.
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ColorMask R
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            float4 Vert(float3 positionOS : POSITION) : SV_POSITION { return TransformObjectToHClip(positionOS); }
+            half Frag() : SV_Target { return 0; }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode" = "DepthNormals" }
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            struct Varyings { float4 positionCS : SV_POSITION; float3 normalWS : TEXCOORD0; };
+            Varyings Vert(float3 positionOS : POSITION, float3 normalOS : NORMAL)
+            {
+                Varyings o;
+                o.positionCS = TransformObjectToHClip(positionOS);
+                o.normalWS = TransformObjectToWorldNormal(normalOS);
+                return o;
+            }
+            half4 Frag(Varyings v) : SV_Target { return half4(NormalizeNormalPerPixel(v.normalWS), 0); }
+            ENDHLSL
+        }
     }
 }
-
-

@@ -186,6 +186,9 @@ namespace Impostors.Samples.Benchmark
         public Camera Camera;
         [Min(1)] public int DimensionX = 400;
         [Min(1)] public int DimensionY = 250;
+        [Tooltip("Placement shape. Pit spreads the same population over a round bowl around a clearing, with prototypes "
+            + "chosen at random; Apply then keeps the camera and only rebuilds the ground.")]
+        public ImpostorBenchmarkTerrain Terrain;
         [Range(0, 100)] public float CulledPercent;
         public MeshFilter Ground;
         [Min(0)] public float WarmupSeconds = RequiredWarmupSeconds;
@@ -283,7 +286,7 @@ namespace Impostors.Samples.Benchmark
             {
                 for (int p = 0; p < pending.Length; p++)
                     pending[p] = new NativeArray<float4x4>(SpawnBatch, Allocator.Temp);
-                foreach (ImpostorInstance placement in ImpostorBenchmarkGenerator.EnumerateInstances(DimensionX, DimensionY, prefabs.Length))
+                foreach (ImpostorInstance placement in ImpostorBenchmarkGenerator.EnumerateInstances(Terrain, DimensionX, DimensionY, prefabs.Length))
                 {
                     int p = placement.Prototype;
                     var batch = pending[p];
@@ -336,7 +339,7 @@ namespace Impostors.Samples.Benchmark
         /// <summary>CPU-side copy of the generated placements, for layout tools.</summary>
         public ImpostorRenderData CreateRenderData()
         {
-            return new ImpostorRenderData(Definitions, ImpostorBenchmarkGenerator.CreateInstances(DimensionX, DimensionY, Definitions.Length));
+            return new ImpostorRenderData(Definitions, ImpostorBenchmarkGenerator.CreateInstances(Terrain, DimensionX, DimensionY, Definitions.Length));
         }
 
         private ImpostorWorldRenderer[] ResolveRenderers()

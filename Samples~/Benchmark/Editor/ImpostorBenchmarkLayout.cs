@@ -203,6 +203,52 @@ namespace Impostors.Samples.Benchmark.Editor
             mesh.RecalculateBounds();
         }
 
+        /// <summary>
+        /// Builds the pit's ground as a polar mesh: rings densest near the clearing, where the wall starts and trees are
+        /// closest to the bottom camera, and far enough out to pass the rim.
+        /// </summary>
+        public static void UpdatePitGround(Mesh mesh, float radius)
+        {
+            const int segments = 256, rings = 160;
+            float outer = radius + 4 * Spacing;
+            var vertices = new Vector3[1 + rings * segments];
+            var indices = new int[segments * 3 + (rings - 1) * segments * 6];
+            vertices[0] = Vector3.zero;
+            int t = 0;
+            for (int ring = 0; ring < rings; ring++)
+            {
+                // Quadratic spacing: about 0.2 m steps at the centre, 50 m at the rim of a million-tree pit.
+                float u = (ring + 1) / (float)rings, r = outer * u * u;
+                for (int s = 0; s < segments; s++)
+                {
+                    float angle = s * Mathf.PI * 2 / segments;
+                    float px = Mathf.Cos(angle) * r, pz = Mathf.Sin(angle) * r;
+                    vertices[1 + ring * segments + s] = new Vector3(px, ImpostorBenchmarkGenerator.PitHeight(px, pz), pz);
+                    int next = (s + 1) % segments;
+                    if (ring == 0)
+                    {
+                        indices[t++] = 0;
+                        indices[t++] = 1 + next;
+                        indices[t++] = 1 + s;
+                        continue;
+                    }
+                    int a = 1 + (ring - 1) * segments, b = 1 + ring * segments;
+                    indices[t++] = a + s;
+                    indices[t++] = a + next;
+                    indices[t++] = b + s;
+                    indices[t++] = b + s;
+                    indices[t++] = a + next;
+                    indices[t++] = b + next;
+                }
+            }
+            mesh.Clear();
+            mesh.indexFormat = IndexFormat.UInt32;
+            mesh.vertices = vertices;
+            mesh.triangles = indices;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+        }
+
         public static CameraFit Apply(ImpostorBenchmark benchmark)
         {
             if (!benchmark || benchmark.Definitions == null || !benchmark.Camera || !float.IsFinite(benchmark.CulledPercent)
@@ -218,8 +264,13 @@ namespace Impostors.Samples.Benchmark.Editor
             Undo.RecordObjects(new UnityEngine.Object[] { benchmark, benchmark.Camera, benchmark.Camera.transform }, APPLY_UNDO);
             benchmark.RebuildInstances();
             benchmark.CulledPercent = Mathf.Clamp(benchmark.CulledPercent, 0, 100);
+            bool pit = benchmark.Terrain == ImpostorBenchmarkTerrain.Pit;
             CameraFit fit = CalculateCameraFit(benchmark.CreateRenderData(), benchmark.Camera.aspect, benchmark.CulledPercent);
-            fit.Apply(benchmark.Camera);
+            // A pit is viewed from inside, so its authored camera stays; a top-down fit would replace it.
+            if (!pit)
+            {
+                fit.Apply(benchmark.Camera);
+            }
 
             if (!benchmark.Ground)
             {
@@ -231,7 +282,14 @@ namespace Impostors.Samples.Benchmark.Editor
             {
                 Mesh mesh = benchmark.Ground.sharedMesh;
                 Undo.RegisterCompleteObjectUndo(mesh, APPLY_UNDO);
-                UpdateGround(mesh, fit.Bounds);
+                if (pit)
+                {
+                    UpdatePitGround(mesh, ImpostorBenchmarkGenerator.PitRadius(benchmark.DimensionX * benchmark.DimensionY));
+                }
+                else
+                {
+                    UpdateGround(mesh, fit.Bounds);
+                }
                 EditorUtility.SetDirty(mesh);
                 AssetDatabase.SaveAssetIfDirty(mesh);
             }
