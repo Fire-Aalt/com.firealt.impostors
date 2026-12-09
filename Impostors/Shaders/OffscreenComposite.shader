@@ -378,6 +378,24 @@ Shader "Hidden/Impostors/OffscreenComposite"
             }
             ENDHLSL
         }
+        Pass
+        {
+            // Opaque depth as float bits, the start of the depth pass's software early depth test (_IMPOSTOR_DEPTH_IMAGE).
+            Name "CopyOpaqueDepthBits"
+            ZTest Always
+            ZWrite Off
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment FragCopyBits
+
+            uint FragCopyBits(Varyings input) : SV_Target
+            {
+                return asuint(LOAD_TEXTURE2D_X(_BlitTexture, uint2(input.positionCS.xy)).r);
+            }
+            ENDHLSL
+        }
     }
     Fallback Off
 }

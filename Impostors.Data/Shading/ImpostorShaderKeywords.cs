@@ -9,6 +9,9 @@ namespace Impostors.Data
         public const string SUBSURFACE = "_IMPOSTOR_SUBSURFACE";
         public const string NO_ADDITIONAL_LIGHTS = "_IMPOSTOR_NO_ADDITIONAL_LIGHTS";
 
+        /// <summary>Enabled by the renderer feature while its depth pass tests and writes the software depth image.</summary>
+        public const string DEPTH_IMAGE = "_IMPOSTOR_DEPTH_IMAGE";
+
         public const string SPECULAR_HIGHLIGHTS_OFF = "_SPECULARHIGHLIGHTS_OFF";
         public const string ENVIRONMENT_REFLECTIONS_OFF = "_ENVIRONMENTREFLECTIONS_OFF";
         public const string CAPTURE_ENABLED = "_ImpostorCaptureEnabled";

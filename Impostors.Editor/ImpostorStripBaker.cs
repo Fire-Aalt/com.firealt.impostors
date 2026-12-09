@@ -652,19 +652,35 @@ namespace Impostors.Editor
         private static void Store(ImpostorDefinition definition, ushort[] texels, int triangles, int levelMask,
             Vector4 screenHeights, Vector4 pixels, Vector4 distances)
         {
-            var texture = new Texture2D(ImpostorStripLayout.TEXELS, triangles * 2, TextureFormat.RGBAHalf, false, true)
+            // A texture already stored with the definition is rewritten in place, so references to it, such as the bake's
+            // artifact list, stay valid.
+            Texture2D previous = definition.StripRows;
+            bool reuse = previous && AssetDatabase.Contains(definition)
+                && AssetDatabase.GetAssetPath(previous) == AssetDatabase.GetAssetPath(definition);
+            Texture2D texture;
+            if (reuse)
             {
-                name = definition.name + SUFFIX,
-                filterMode = FilterMode.Point,
-                wrapMode = TextureWrapMode.Clamp,
-            };
+                texture = previous;
+                texture.Reinitialize(ImpostorStripLayout.TEXELS, triangles * 2, TextureFormat.RGBAHalf, false);
+            }
+            else
+            {
+                texture = new Texture2D(ImpostorStripLayout.TEXELS, triangles * 2, TextureFormat.RGBAHalf, false, true)
+                {
+                    name = definition.name + SUFFIX,
+                };
+            }
+
+            texture.filterMode = FilterMode.Point;
+            texture.wrapMode = TextureWrapMode.Clamp;
             texture.SetPixelData(texels, 0);
             texture.Apply(false, false);
-            Texture2D previous = definition.StripRows;
-            if (AssetDatabase.Contains(definition))
+            if (!reuse && AssetDatabase.Contains(definition))
             {
                 AssetDatabase.AddObjectToAsset(texture, definition);
             }
+
+            EditorUtility.SetDirty(texture);
 
             definition.StripRows = texture;
             definition.StripVersion = ImpostorStripLayout.VERSION;

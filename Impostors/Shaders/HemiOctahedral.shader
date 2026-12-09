@@ -125,6 +125,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma vertex Vert
  #pragma fragment Frag
  #define IMPOSTOR_PREPASS_TEST
+ #pragma multi_compile_fragment _ _IMPOSTOR_DEPTH_IMAGE
  #define IMPOSTOR_DEPTH_ONLY
  #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
  #include "ImpostorCore.hlsl"
@@ -141,6 +142,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma vertex Vert
  #pragma fragment Frag
  #define IMPOSTOR_PREPASS_TEST
+ #pragma multi_compile_fragment _ _IMPOSTOR_DEPTH_IMAGE
  #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
  #define IMPOSTOR_NORMALS
  #pragma shader_feature_local _IMPOSTOR_MATERIAL_ADJUSTMENTS

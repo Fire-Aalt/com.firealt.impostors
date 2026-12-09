@@ -39,6 +39,13 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Occluded Depth Rejection** also skips quads hidden behind impostors drawn earlier in the same pass. The feature's
+  depth pass keeps its opaque depth copy as an `R32_UInt` read-write image (`_IMPOSTOR_DEPTH_IMAGE`). Every impostor
+  fragment that survives the alpha clip writes its depth to it with an atomic, and later quads test against it before
+  they reconstruct. The image is unchanged. Pit view at render scale 0.6: impostor depth 14.6 to 12.8 ms, camera
+  -1.9 ms. Close and rim views are unchanged to +0.2 ms. XR keeps the plain copy. Depth Bands now copy only once.
+- Re-baking strips alone rewrites the definition's strip texture in place, so the bake's artifact list keeps
+  pointing at it.
 - Hull proxies are removed, with **Impostors Renderer Feature › Hull Detail**, **Reduced Hull Below**, **Quad Below**
   and **Strip Proxies**, `ImpostorHullDetail`, the `_IMPOSTOR_VERTEX_VIEW` keyword and the fragment 14-DOP ray clip.
   `ImpostorDefinition.Proxy` (the 14-DOP mesh) is replaced by `DiagonalMin` and `DiagonalMax`, which with `Bounds` hold

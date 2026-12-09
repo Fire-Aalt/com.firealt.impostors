@@ -215,7 +215,16 @@ bool ImpostorMatchesScene(float depth,float sceneDepth)
 float _ImpostorOwnsPrepass;
 #endif
 #if defined(IMPOSTOR_PREPASS_TEST)
+#if defined(_IMPOSTOR_DEPTH_IMAGE)
+// Software early depth test. Starts as the opaque depth; every impostor fragment that survives writes its depth with an
+// atomic, so impostors drawn earlier, nearer by the depth bucket order, hide the quads of those behind them before they
+// are reconstructed. Hardware early-Z cannot: impostors write per-pixel depth. Races only let more quads through.
+RWTexture2D<uint> _ImpostorDepthImage:register(u1);
+#define IMPOSTOR_PREPASS_DEPTH(pixel) asfloat(_ImpostorDepthImage[uint2(pixel)])
+#else
 TEXTURE2D_X_FLOAT(_ImpostorOpaqueDepth);
+#define IMPOSTOR_PREPASS_DEPTH(pixel) LOAD_TEXTURE2D_X(_ImpostorOpaqueDepth,uint2(pixel)).r
+#endif
 #endif
 // 1 keeps full parallax and frame blending, 0 is the cheapest representation.
 // Driven by the tree's projected diameter at the camera's resolution, so the
@@ -688,7 +697,7 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  }
  #endif
  #if defined(IMPOSTOR_PREPASS_TEST)
- [branch]if(ImpostorQuadHidden(LOAD_TEXTURE2D_X(_ImpostorOpaqueDepth,uint2(v.positionCS.xy)).r,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
+ [branch]if(ImpostorQuadHidden(IMPOSTOR_PREPASS_DEPTH(v.positionCS.xy),v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
  #endif
  ImpostorInstanceView iv=ImpostorGetView(v);
  Hit h=Reconstruct(v.positionOS,iv);
@@ -717,6 +726,17 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  depth=min(depth,v.positionCS.z);
  #else
  depth=max(depth,v.positionCS.z);
+ #endif
+ #if defined(IMPOSTOR_PREPASS_TEST) && defined(_IMPOSTOR_DEPTH_IMAGE)
+ // Depth passes clip at the cutoff, so a surviving fragment covers its whole pixel on single-sample targets. Its depth
+ // is never nearer than its card (above), so a card behind the stored depth can only hide surfaces behind it.
+ [branch]if(!IsAlphaToMaskAvailable()){
+ #if UNITY_REVERSED_Z
+  InterlockedMax(_ImpostorDepthImage[uint2(v.positionCS.xy)],asuint(depth));
+ #else
+  InterlockedMin(_ImpostorDepthImage[uint2(v.positionCS.xy)],asuint(depth));
+ #endif
+ }
  #endif
  #if defined(IMPOSTOR_DEBUG_CAPTURE)
  color=float4(h.albedo,h.coverage);

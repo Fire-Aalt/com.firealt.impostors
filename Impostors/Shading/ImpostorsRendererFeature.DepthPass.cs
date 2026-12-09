@@ -196,6 +196,10 @@ namespace Impostors
             private const string DRAW_PASS_NAME = "Impostors Depth";
             private const string OPAQUE_DEPTH_NAME = "_ImpostorOpaqueDepth";
             private const int COPY_SHADER_PASS = 1;
+            private const int COPY_BITS_SHADER_PASS = 4;
+            private const int DEPTH_IMAGE_SLOT = 1;
+            private static GlobalKeyword _depthImageKeyword;
+            private static bool _depthImageKeywordCreated;
 
             private static readonly ShaderTagId DepthTag = new(ImpostorShaderPasses.PREPASS_DEPTH_LIGHT_MODE);
             private static readonly ShaderTagId DepthNormalsTag = new(ImpostorShaderPasses.PREPASS_DEPTH_NORMALS_LIGHT_MODE);
@@ -241,12 +245,23 @@ namespace Impostors
                 // In forward paths the normals texture exists only when URP's prepass writes it.
                 TextureHandle normals = resources.cameraNormalsTexture;
                 bool writeNormals = normals.IsValid();
+                // The software early depth test needs random-access 32-bit integer images; XR's texture arrays keep the
+                // copied opaque depth instead.
+                bool image = !camera.xr.enabled && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt,
+                    GraphicsFormatUsage.LoadStore);
+                if (!_depthImageKeywordCreated)
+                {
+                    _depthImageKeywordCreated = true;
+                    _depthImageKeyword = GlobalKeyword.Create(ImpostorShaderKeywords.DEPTH_IMAGE);
+                }
+
                 TextureHandle opaqueDepth = TextureHandle.nullHandle;
-                if (!primed || _bands > 1)
+                if (!primed || _bands > 1 || image)
                 {
                     TextureDesc copyDescriptor = graph.GetTextureDesc(depth);
                     copyDescriptor.name = OPAQUE_DEPTH_NAME;
-                    copyDescriptor.format = GraphicsFormat.R32_SFloat;
+                    copyDescriptor.format = image ? GraphicsFormat.R32_UInt : GraphicsFormat.R32_SFloat;
+                    copyDescriptor.enableRandomWrite = image;
                     copyDescriptor.msaaSamples = MSAASamples.None;
                     copyDescriptor.bindTextureMS = false;
                     copyDescriptor.clearBuffer = false;
@@ -268,17 +283,18 @@ namespace Impostors
                         : ImpostorLodSelection.DepthBucketLayers(band * bucketCount / _bands, (band + 1) * bucketCount / _bands);
                     var filtering = new FilteringSettings(RenderQueueRange.opaque, -1, layers);
                     TextureHandle bandDepth = opaqueDepth;
-                    if (primed && band == 0)
+                    if (primed && band == 0 && !image)
                     {
                         bandDepth = resources.cameraDepthTexture;
                     }
-                    else
+                    else if (!image || band == 0)
                     {
-                        AddCopyPass(graph, depth, opaqueDepth, false);
+                        // The image keeps every impostor depth written so far, so only its start needs the opaque depth.
+                        AddCopyPass(graph, depth, opaqueDepth, false, image);
                     }
 
                     AddDrawPass(graph, new RendererListParams(rendering.cullResults, drawing, filtering), depth,
-                        writeNormals ? normals : TextureHandle.nullHandle, bandDepth, band == _bands - 1, !primed);
+                        writeNormals ? normals : TextureHandle.nullHandle, bandDepth, band == _bands - 1, !primed, image);
                 }
 
                 if (primed)
@@ -348,12 +364,14 @@ namespace Impostors
                 }
             }
 
-            private void AddCopyPass(RenderGraph graph, TextureHandle depth, TextureHandle target, bool depthTexture)
+            private void AddCopyPass(RenderGraph graph, TextureHandle depth, TextureHandle target, bool depthTexture,
+                bool bits = false)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(depthTexture ? REFRESH_PASS_NAME : COPY_PASS_NAME,
                     out CopyData copy);
                 copy.Source = depth;
                 copy.Material = _copy;
+                copy.ShaderPass = bits ? COPY_BITS_SHADER_PASS : COPY_SHADER_PASS;
                 builder.UseTexture(depth);
                 builder.SetRenderAttachment(target, 0);
                 if (depthTexture)
@@ -363,18 +381,27 @@ namespace Impostors
 
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (CopyData pass, RasterGraphContext context) =>
-                    Blitter.BlitTexture(context.cmd, pass.Source, new Vector4(1, 1, 0, 0), pass.Material, COPY_SHADER_PASS));
+                    Blitter.BlitTexture(context.cmd, pass.Source, new Vector4(1, 1, 0, 0), pass.Material, pass.ShaderPass));
             }
 
             private static void AddDrawPass(RenderGraph graph, RendererListParams parameters, TextureHandle depth,
-                TextureHandle normals, TextureHandle opaqueDepth, bool last, bool depthIsTexture)
+                TextureHandle normals, TextureHandle opaqueDepth, bool last, bool depthIsTexture, bool image)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(DRAW_PASS_NAME, out DrawData draw);
                 draw.Renderers = graph.CreateRendererList(parameters);
                 draw.OpaqueDepth = opaqueDepth;
                 draw.Last = last;
+                draw.Image = image;
                 builder.UseRendererList(draw.Renderers);
-                builder.UseTexture(opaqueDepth);
+                if (image)
+                {
+                    builder.SetRandomAccessAttachment(opaqueDepth, DEPTH_IMAGE_SLOT, AccessFlags.ReadWrite);
+                }
+                else
+                {
+                    builder.UseTexture(opaqueDepth);
+                }
+
                 if (normals.IsValid())
                 {
                     builder.SetRenderAttachment(normals, 0);
@@ -392,8 +419,14 @@ namespace Impostors
                 builder.SetRenderFunc(static (DrawData pass, RasterGraphContext context) =>
                 {
                     RasterCommandBuffer cmd = context.cmd;
-                    cmd.SetGlobalTexture(OpaqueDepth, pass.OpaqueDepth);
+                    if (!pass.Image)
+                    {
+                        cmd.SetGlobalTexture(OpaqueDepth, pass.OpaqueDepth);
+                    }
+
+                    cmd.SetKeyword(_depthImageKeyword, pass.Image);
                     cmd.DrawRendererList(pass.Renderers);
+                    cmd.SetKeyword(_depthImageKeyword, false);
                     if (pass.Last)
                     {
                         cmd.SetGlobalFloat(OwnsPrepass, 0);
@@ -423,6 +456,7 @@ namespace Impostors
             {
                 public TextureHandle Source;
                 public Material Material;
+                public int ShaderPass;
             }
 
             private sealed class DrawData
@@ -430,6 +464,7 @@ namespace Impostors
                 public RendererListHandle Renderers;
                 public TextureHandle OpaqueDepth;
                 public bool Last;
+                public bool Image;
             }
         }
     
