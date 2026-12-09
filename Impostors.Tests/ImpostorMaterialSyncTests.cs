@@ -66,7 +66,7 @@ namespace Impostors.Tests
             {
                 renderer.SetData(new ImpostorRenderData(new[] { definition }, new[] { new ImpostorInstance { Scale = 1 } }));
                 Material[] live = Resources.FindObjectsOfTypeAll<Material>().Where(m => m != source && m.name == source.name).ToArray();
-                Assert.That(live, Has.Length.EqualTo(3), "Fading impostors need their own material.");
+                Assert.That(live, Has.Length.EqualTo(2), "Fading impostors need their own material.");
                 Material fading = live.Single(m => !m.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE));
                 Material[] steady = live.Where(m => m != fading).ToArray();
 
@@ -77,10 +77,6 @@ namespace Impostors.Tests
                     Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.False);
                     Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE), Is.True);
                 }
-
-                // Fading trees always meet the full hull, which reads its view state per vertex.
-                Assert.That(fading.IsKeywordEnabled(ImpostorShaderKeywords.VERTEX_VIEW), Is.True);
-                Assert.That(steady.Count(m => m.IsKeywordEnabled(ImpostorShaderKeywords.VERTEX_VIEW)), Is.EqualTo(1));
 
                 source.SetFloat(ImpostorShaderProperties.SelfShadowStrength, .25f);
                 Assert.That(renderer.RefreshMaterialProperties(), Is.True);
@@ -108,7 +104,7 @@ namespace Impostors.Tests
                 yield return null;
             }
 
-            Assert.That(_live, Has.Length.EqualTo(2));
+            Assert.That(_live, Has.Length.EqualTo(1));
             Assert.That(_live.Select(m => m.GetFloat(ImpostorShaderProperties.SelfShadowStrength)), Has.All.EqualTo(.125f));
             Assert.That(_renderer.UploadedBytesLastSync, Is.Zero);
         }

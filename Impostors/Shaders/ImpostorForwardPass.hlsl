@@ -4,7 +4,6 @@
 #pragma use_dxc vulkan
 #pragma multi_compile _ LOD_FADE_CROSSFADE
 #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
-#pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
 #pragma vertex Vert
 #pragma fragment Frag
 #pragma multi_compile_instancing

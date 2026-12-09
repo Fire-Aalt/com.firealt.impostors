@@ -16,15 +16,15 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pixels it owns, so partly covered samples are never left for hidden trees to fill: the image matches the shade
   without keys. Shade time fell from 10.0 to 7.5 ms, for 0.3-0.6 ms more in the depth pass. Needs Occluded Depth
   Rejection, a depth-normals prepass and a Render Scale of at least 0.5.
-- **Impostors Renderer Feature › Far Thinning Distance**, off (0) by default. Beyond it, Game camera passes leave out
-  a stable random share of impostors, keeping distance/d of them at distance d (stochastic simplification of aggregate
-  detail, Cook et al. 2007). Far forests layer so deeply that grazing rays cross the empty corners of dozens of tiny
-  proxies per pixel. At 1200 m the close view's impostor depth and shade passes fall by 1.4 and 0.9 ms while the canopy
-  stays closed; thinned trees pop rather than fade. Shadows are unaffected.
-- **Impostors Renderer Feature › Far Thinning Height Scale**, 10 by default. Thinning starts no closer than this many
-  times the camera's height above a tree. The trees a ray crosses grow with 1/sin(elevation), so only grazing views
-  hide the gaps. Thinning by distance alone turned the Valley benchmark's high view into see-through speckle; with the
-  height scale, that view renders identically to no thinning, while the close view keeps the full saving.
+- **Strip proxies** are the only impostor proxy. Each impostor draws a camera-facing card cut into 16, 8, 4 or 1
+  rows that follow the outline it can draw from the current view. Every impostor bake bakes the rows, and a
+  definition without them is invalid, like one without its textures. Camera GPU time in the pit and valley
+  benchmarks fell by 10-28% against hulls. The strip meshes are shared by every prototype and renderer.
+- **Impostor Definition › Far thinning min/max distance and remaining.** Game cameras leave out instances between the
+  two distances, each at its own stable random distance, so the share kept falls from all to *remaining* at the max.
+  The vertex shader drops single instances; with *remaining* at 0, culling drops whole chunks past the max. Thinned
+  trees pop rather than fade, and shadows keep every tree. **Impostors Renderer Feature › Far Thinning** turns it off
+  globally.
 - **Impostors Renderer Feature › Occluded Depth Rejection**, on by default. When URP's prepass renders straight into
   the camera depth texture, impostor depth and normals are drawn by the feature right after it, and quads hidden
   behind opaque geometry are skipped before reconstruction. Impostors write per-pixel depth, and HLSLcc drops
@@ -46,6 +46,11 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   read back asynchronously. Off by default; trees revealed by fast camera motion can appear one to three frames late.
 
 ### Changed
+
+- Hull proxies are removed, with **Impostors Renderer Feature › Hull Detail**, **Reduced Hull Below**, **Quad Below**
+  and **Strip Proxies**, `ImpostorHullDetail`, the `_IMPOSTOR_VERTEX_VIEW` keyword and the fragment 14-DOP ray clip.
+  `ImpostorDefinition.Proxy` (the 14-DOP mesh) is replaced by `DiagonalMin` and `DiagonalMax`, which with `Bounds` hold
+  the volume the strip bake clips rays to. Definition version 4: older definitions must be rebaked.
 
 - Main light shadow casters are assigned only to the cascades they can shadow, using the light-space culling spheres
   like Unity's own shadow culling (Entities Graphics' receiver sphere culler). Plane tests alone put every caster into

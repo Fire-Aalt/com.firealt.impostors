@@ -127,6 +127,8 @@ namespace Impostors.Editor
                 }
 
                 await BuildDerivedData(baked, previous, captureSettings, workspace);
+                // Strips are the only proxy, so every bake bakes them. They need the LOD profile built above.
+                ImpostorStripBaker.Bake(baked);
                 baked.BakeData.Settings = settings;
                 baked.BakeData.InputFingerprint = fingerprint;
                 EditorUtility.SetDirty(baked);
@@ -210,6 +212,8 @@ namespace Impostors.Editor
         private static void CopyAppearance(ImpostorDefinition previous, ImpostorDefinition baked)
         {
             baked.Cutoff = previous.Cutoff;
+            baked.FarThinningDistances = previous.FarThinningDistances;
+            baked.FarThinningRemaining = previous.FarThinningRemaining;
             Material source = previous.Material;
             if (!source)
             {

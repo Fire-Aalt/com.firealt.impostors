@@ -27,7 +27,6 @@ namespace Impostors.Tests
             _definition = Embed(ScriptableObject.CreateInstance<ImpostorDefinition>(), "Impostor Definition");
             _definition.SourcePrefab = _prefab;
             _definition.BakeData = new ImpostorBakeData();
-            _definition.Proxy = Embed(new Mesh(), "Proxy");
             ImpostorAuthoring.Attach(_prefab, null, _definition);
         }
 
@@ -37,7 +36,7 @@ namespace Impostors.Tests
         [Test]
         public void CleanupPreservesArtifactsReferencedByUnrelatedUserSubassets()
         {
-            var protectedMesh = Embed(Object.Instantiate(_definition.Proxy), _definition.Proxy.name);
+            var protectedMesh = Embed(new Mesh(), "Proxy");
             var userMaterial = Embed(new Material(Shader.Find("Universal Render Pipeline/Lit")), "User material");
             var userTexture = Embed(new Texture2D(2, 2), "User texture");
             userMaterial.SetTexture("_BaseMap", userTexture);

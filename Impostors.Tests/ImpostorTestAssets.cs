@@ -148,7 +148,8 @@ namespace Impostors.Tests
             for (int x = -1; x <= 1; x += 2)
             for (int y = -1; y <= 1; y += 2)
             for (int z = -1; z <= 1; z += 2) corners.Add(center + new Vector3(x, y, z) * 4.5f);
-            definition.Proxy = Embed(ImpostorProxy.Build(corners.ToArray(), .01f), definition, "Proxy");
+            ImpostorProxy.VolumeSlabs(corners.ToArray(), .01f, out definition.Bounds, out definition.DiagonalMin,
+                out definition.DiagonalMax);
             definition.SelfShadowLayout = ImpostorSelfShadowLayout.ForBounds(definition.Bounds, ImpostorSelfShadowQuality.Low);
             Vector3Int dimensions = definition.SelfShadowLayout.AtlasSize(frames);
             var volume = new Texture3D(dimensions.x, dimensions.y, dimensions.z, TextureFormat.R8, false) { filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp };
@@ -177,6 +178,7 @@ namespace Impostors.Tests
             s_prefabs[index] = PrefabUtility.SaveAsPrefabAsset(root, s_folder + "/Prototype" + index + ".prefab");
             Object.DestroyImmediate(root);
             definition.SourcePrefab = s_prefabs[index];
+            ImpostorStripBaker.Bake(definition);
             s_definitions[index] = definition;
             EditorUtility.SetDirty(definition);
             AssetDatabase.SaveAssetIfDirty(definition);

@@ -4,7 +4,8 @@ namespace Impostors.Data
 {
     public sealed class ImpostorDefinition : ScriptableObject
     {
-        public const int VERSION = 3;
+        // 4: the baked volume is stored as slabs (Bounds, DiagonalMin, DiagonalMax) instead of a 14-DOP mesh.
+        public const int VERSION = 4;
 
         public int BakeVersion = VERSION;
         public int Frames = 12;
@@ -13,9 +14,17 @@ namespace Impostors.Data
         public string ContentHash;
         public Vector3 Center;
         public float Radius;
+        /// <summary>Axis slabs of the baked volume: the box that strip cards and the bounding quad are placed on.</summary>
         public Bounds Bounds;
+
+        /// <summary>
+        /// Diagonal slabs of the baked volume, along the axes of ImpostorProxy.Diagonals. With <see cref="Bounds"/> they
+        /// form the 14-DOP that the strip bake clips view rays to.
+        /// </summary>
+        public Vector4 DiagonalMin;
+        public Vector4 DiagonalMax;
+
         public Vector2 CrownHeights;
-        public Mesh Proxy;
         public Texture2DArray BaseColor;
         public Texture2DArray Surface;
         public Texture2DArray Depth;
@@ -76,7 +85,11 @@ namespace Impostors.Data
         public bool HasStrips => StripRows && StripVersion == ImpostorStripLayout.VERSION && StripSourceHash == ContentHash
             && StripRows.width == ImpostorStripLayout.TEXELS && StripRows.height == ImpostorStripLayout.Triangles(Frames) * 2;
 
-        public bool IsValid => BakeVersion == VERSION && Proxy && Material && BaseColor && Surface && HasReflectance && Depth
+        /// <summary>A complete bake: every captured asset and its strip proxy rows. Invalid definitions never render.</summary>
+        public bool IsValid => HasBakedCapture && HasStrips;
+
+        /// <summary>Every captured asset of a current bake, before strip rows are baked from them.</summary>
+        public bool HasBakedCapture => BakeVersion == VERSION && Bounds.size.sqrMagnitude > 0 && Material && BaseColor && Surface && HasReflectance && Depth
             && Radius > 0;
 
         // Reflectance may be a material constant, and adjustment data is optional.

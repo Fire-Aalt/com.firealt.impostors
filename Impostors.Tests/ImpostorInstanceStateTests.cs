@@ -145,12 +145,12 @@ namespace Impostors.Tests
             return state;
         }
 
-        /// <summary>The small-proxy material of this renderer's prototype, which reads instance state per pixel.</summary>
+        /// <summary>The steady material of this renderer's prototype, which reads instance state.</summary>
         private Material StateMaterial()
         {
             var materials = (System.Collections.Generic.List<Material[]>)typeof(ImpostorWorldRenderer)
                 .GetField("_stateMaterials", PRIVATE).GetValue(_renderer);
-            return materials[0].Single(m => !m.IsKeywordEnabled(ImpostorShaderKeywords.VERTEX_VIEW));
+            return materials[0][0];
         }
 
         private static float F(uint bits) => System.BitConverter.Int32BitsToSingle((int)bits);

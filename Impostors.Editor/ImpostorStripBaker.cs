@@ -25,7 +25,6 @@ namespace Impostors.Editor
         private const string COMPUTE = "Impostors.Editor/Shaders/BakeStrips.compute";
         private const string KERNEL = "Evaluate";
         private const string SUFFIX = " Strips";
-        private const string MENU = "Assets/Impostors/Bake Strip Proxies";
         private const int THREADS = 8;
         private const int EXTRA_WORDS = 3;
 
@@ -83,60 +82,13 @@ namespace Impostors.Editor
             public Vector3 ReferenceUp;
         }
 
-        [MenuItem(MENU, true)]
-        private static bool CanBakeSelection() => SelectedDefinitions().Count > 0;
-
         /// <summary>
-        /// Bakes strip rows for the selected definitions, or the definitions inside selected prefabs. A new impostor bake
-        /// changes <see cref="ImpostorDefinition.ContentHash"/>, after which the renderer draws hulls until this runs again.
+        /// Bakes the strip rows of <paramref name="definition"/>. Part of every impostor bake (ImpostorAuthoring.Rebake):
+        /// a definition without rows is invalid. Stored as a sub-asset when the definition is an asset.
         /// </summary>
-        [MenuItem(MENU)]
-        private static void BakeSelection()
-        {
-            foreach (ImpostorDefinition definition in SelectedDefinitions())
-            {
-                try
-                {
-                    Bake(definition);
-                }
-                catch (Exception exception)
-                {
-                    Debug.LogException(exception, definition);
-                }
-                finally
-                {
-                    EditorUtility.ClearProgressBar();
-                }
-            }
-        }
-
-        private static List<ImpostorDefinition> SelectedDefinitions()
-        {
-            var definitions = new List<ImpostorDefinition>();
-            foreach (Object selected in Selection.objects)
-            {
-                string path = AssetDatabase.GetAssetPath(selected);
-                if (string.IsNullOrEmpty(path))
-                {
-                    continue;
-                }
-
-                foreach (Object asset in AssetDatabase.LoadAllAssetsAtPath(path))
-                {
-                    if (asset is ImpostorDefinition definition && definition.BaseColor && !definitions.Contains(definition))
-                    {
-                        definitions.Add(definition);
-                    }
-                }
-            }
-
-            return definitions;
-        }
-
-        /// <summary>Bakes the strip rows of <paramref name="definition"/> and stores them as a sub-asset.</summary>
         public static void Bake(ImpostorDefinition definition)
         {
-            if (!definition || !definition.BaseColor || !definition.Depth || !definition.Material || !definition.Proxy)
+            if (!definition || !definition.BaseColor || !definition.Depth || !definition.Material || !definition.HasBakedCapture)
             {
                 throw new ArgumentException("A complete bake is required.");
             }
@@ -291,20 +243,11 @@ namespace Impostors.Editor
 
         private static void ConfigureCompute(ComputeShader compute, int kernel, ImpostorDefinition definition, out Bounds box)
         {
-            var proxy = new Material(definition.Material);
-            try
-            {
-                ImpostorProxy.ConfigureProxyVolume(proxy, definition.Proxy);
-                box = definition.Proxy.bounds;
-                compute.SetVector("_ProxyBoundsMin", proxy.GetVector(ImpostorShaderProperties.ProxyBoundsMin));
-                compute.SetVector("_ProxyBoundsMax", proxy.GetVector(ImpostorShaderProperties.ProxyBoundsMax));
-                compute.SetVector("_ProxyDiagonalMin", proxy.GetVector(ImpostorShaderProperties.ProxyDiagonalMin));
-                compute.SetVector("_ProxyDiagonalMax", proxy.GetVector(ImpostorShaderProperties.ProxyDiagonalMax));
-            }
-            finally
-            {
-                Object.DestroyImmediate(proxy);
-            }
+            box = definition.Bounds;
+            compute.SetVector("_ProxyBoundsMin", box.min);
+            compute.SetVector("_ProxyBoundsMax", box.max);
+            compute.SetVector("_ProxyDiagonalMin", definition.DiagonalMin);
+            compute.SetVector("_ProxyDiagonalMax", definition.DiagonalMax);
 
             Material material = definition.Material;
             compute.SetTexture(kernel, ImpostorShaderProperties.BaseArray, definition.BaseColor);
@@ -736,7 +679,10 @@ namespace Impostors.Editor
                 Object.DestroyImmediate(previous, true);
             }
 
-            AssetDatabase.SaveAssetIfDirty(definition);
+            if (AssetDatabase.Contains(definition))
+            {
+                AssetDatabase.SaveAssetIfDirty(definition);
+            }
         }
     }
 }

@@ -231,8 +231,8 @@ namespace Impostors.Editor
             definition.Center = bounds.center;
             definition.Radius = radius;
             definition.CrownHeights = new Vector2(bounds.min.y + bounds.size.y * CROWN_START, bounds.max.y);
-            definition.Proxy = ImpostorProxy.Build(positions.ToArray(), radius * 2 / settings.Resolution);
-            definition.Bounds = definition.Proxy.bounds;
+            ImpostorProxy.VolumeSlabs(positions.ToArray(), radius * 2 / settings.Resolution, out definition.Bounds,
+                out definition.DiagonalMin, out definition.DiagonalMax);
             definition.BaseColor = textures.BaseColor;
             definition.Surface = textures.Surface;
             definition.Depth = textures.Depth;
@@ -260,11 +260,6 @@ namespace Impostors.Editor
             if (!definition)
             {
                 return;
-            }
-
-            if (definition.Proxy)
-            {
-                Object.DestroyImmediate(definition.Proxy);
             }
 
             if (definition.Material)

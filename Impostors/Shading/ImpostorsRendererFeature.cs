@@ -84,24 +84,6 @@ namespace Impostors
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
         public bool OcclusionCulling;
 
-        [Tooltip("Impostors whose definition has baked strip rows draw as camera-facing strips cut to the outline of the "
-            + "current view, with 16, 8, 4 and 1 rows at the screen heights they were baked for. The hull settings below apply "
-            + "to definitions without strips, or to every definition when this is off. Changing it rebuilds live renderers.")]
-        public bool StripProxies = true;
-
-        [Tooltip("Plane count of the convex hull a large impostor is drawn as. Low is about 44 triangles, Medium 84 and High "
-            + "300 for a conifer; each step down covers a few percent more empty pixels. Changing it rebuilds live renderers.")]
-        public ImpostorHullDetail HullDetail = ImpostorHullDetail.Medium;
-
-        [Tooltip("Impostors shorter than this fraction of the screen height draw with a hull one Hull Detail step lower, "
-            + "or a 12-triangle box below Low. Small impostors are limited by triangle count, not shading. 0 disables it.")]
-        [Range(0, .5f)]
-        public float ReducedHullBelow = ImpostorWorldRenderer.DEFAULT_REDUCED_HULL_SCREEN_HEIGHT;
-
-        [Tooltip("Impostors shorter than this fraction of the screen height draw as a single quad facing the camera, which "
-            + "covers a few more empty pixels than a hull but costs four vertices. 0 disables it.")]
-        [Range(0, .5f)]
-        public float QuadBelow = ImpostorWorldRenderer.DEFAULT_QUAD_SCREEN_HEIGHT;
 
         [SerializeField]
         [HideInInspector]
@@ -295,10 +277,6 @@ namespace Impostors
 
         private void ApplyGlobalSettings()
         {
-            ImpostorWorldRenderer.StripProxies = StripProxies;
-            ImpostorWorldRenderer.HullDetail = HullDetail;
-            ImpostorWorldRenderer.ReducedHullScreenHeight = ReducedHullBelow;
-            ImpostorWorldRenderer.QuadScreenHeight = QuadBelow;
             ImpostorSpatialCell.TileSize = Mathf.Max(ImpostorSpatialCell.MINIMUM_TILE_SIZE, SpatialCellSize);
         }
 

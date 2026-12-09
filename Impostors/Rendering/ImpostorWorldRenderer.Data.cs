@@ -28,7 +28,6 @@ namespace Impostors
             "One prototype exceeds the 24-bit BRG fade index limit. Split it into multiple prototypes.";
         private const string QUAD_TOPOLOGY = "Impostor mesh LODs must use triangles, but mesh '{0}' submesh {1} uses quads. "
             + "Turn off Keep Quads in its model import settings.";
-        private const string RUNTIME_PROXY_SUFFIX = " Runtime proxy";
         private const string RUNTIME_MESH_SUFFIX = " Runtime LOD";
 
         /// <summary>Replaces the renderer's population with CPU-side placements.</summary>
@@ -301,13 +300,12 @@ namespace Impostors
             return new MetadataValue { NameID = property, Value = PER_INSTANCE_METADATA_FLAG | (uint)offset };
         }
 
-        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false, bool vertexView = false,
-            bool stripProxy = false)
+        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false)
         {
             var material = new Material(definition.Material) { hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
             _materials.Add(material);
             ConfigureImpostorMaterial(material, definition);
-            TrackMaterial(definition.Material, material, definition, nativeFade, vertexView, stripProxy);
+            TrackMaterial(definition.Material, material, definition, nativeFade);
             return material;
         }
 
@@ -328,7 +326,7 @@ namespace Impostors
                 material.DisableKeyword(ImpostorShaderKeywords.SELF_SHADOW_VOLUME);
             }
 
-            ImpostorProxy.ConfigureProxyVolume(material, definition.Proxy);
+            ImpostorProxy.ConfigureProxyBounds(material, definition);
         }
 
         /// <summary>Orders placements by spatial tile, then by position, so instantiated chunks stay spatially compact.</summary>

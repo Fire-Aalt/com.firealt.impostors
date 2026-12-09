@@ -27,7 +27,7 @@ float4 ImpostorFogPosition(float4 positionCS)
 #endif
 CBUFFER_START(UnityPerMaterial)
 float4 _CaptureCenter, _BoundsMin, _BoundsMax;
-float4 _ProxyBoundsMin, _ProxyBoundsMax, _ProxyDiagonalMin, _ProxyDiagonalMax;
+float4 _ProxyBoundsMin, _ProxyBoundsMax;
 float _CaptureRadius,_Frames,_Border,_Cutoff;
 float _HasEmission;
 float _HasUniformReflectance;
@@ -50,8 +50,6 @@ float _ImpostorLiveShadows;
 float _ImpostorStateOffset;
 float4 _StripPixels, _StripDistances;
 float _StripElevation;
-// 1 on materials that draw strip proxies (ImpostorWorldRenderer.RegisterStripLevels).
-float _StripProxy;
 // Far thinning: x min and y max distance, y 0 when off, z share kept beyond y (ImpostorDefinition.FarThinningDistances).
 float4 _FarThinning;
 CBUFFER_END
@@ -80,7 +78,6 @@ float3 ImpostorWorldToObject(float3 positionWS){
  return mul(positionWS-float3(m[0][3],m[1][3],m[2][3]),(float3x3)m)/dot(axis,axis);
 }
 float3 ImpostorObjectToWorldNormal(float3 normalOS){return normalize(mul((float3x3)GetObjectToWorldMatrix(),normalOS));}
-#include "ImpostorProxyVolume.hlsl"
 float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(p.y));float t=saturate(-n.z);n.xy+=float2(n.x>=0?-t:t,n.y>=0?-t:t);return normalize(n);}
 #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEPTH_ONLY) && !defined(IMPOSTOR_NORMALS)
 #define IMPOSTOR_FORWARD_SELF_SHADOW
@@ -94,9 +91,8 @@ float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(
 // Camera passes and the main light's shadow caster read per-instance view state that ImpostorInstanceState.compute
 // wrote once per instance, instead of rebuilding it at every proxy vertex and interpolating ten attribute slots. The
 // renderer feature enables the keyword around the views it computed. Every other view (cameras without the feature,
-// punctual light shadows, picking, selection, bake captures) keeps the per-vertex path, and so do full hulls
-// (_IMPOSTOR_VERTEX_VIEW): they cover many pixels each, where a per-pixel state read costs more than it saves.
-#if defined(_IMPOSTOR_INSTANCE_STATE) && !defined(_IMPOSTOR_VERTEX_VIEW) && defined(DOTS_INSTANCING_ON) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS) && !(defined(IMPOSTOR_SHADOW) && defined(_CASTING_PUNCTUAL_LIGHT_SHADOW))
+// punctual light shadows, picking, selection, bake captures) keeps the per-vertex path.
+#if defined(_IMPOSTOR_INSTANCE_STATE) && defined(DOTS_INSTANCING_ON) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS) && !(defined(IMPOSTOR_SHADOW) && defined(_CASTING_PUNCTUAL_LIGHT_SHADOW))
 #define IMPOSTOR_USE_STATE
 #endif
 struct Attributes{float3 positionOS:POSITION;UNITY_VERTEX_INPUT_INSTANCE_ID};
@@ -365,9 +361,7 @@ ImpostorInstanceView ImpostorGetView(Varyings v){
  #endif
 }
 
-// Quad proxy corners carry this object-space z (ImpostorProxy.BILLBOARD_MARKER) and their corner in x and y.
-#define IMPOSTOR_BILLBOARD_MARKER 65536.0
-// Places a quad proxy corner on the rectangle that faces the viewer and covers the baked volume's bounding box. The
+// Places a corner of the bounding quad, which strips fall back to, on the rectangle that faces the viewer and covers the baked volume's bounding box. The
 // rectangle lies on the box's nearest extent towards the viewer, so every view ray reaches it before the surface and
 // its depth stays a conservative bound. In perspective the farther part of the box projects smaller than its extent
 // on that plane, so the box's half extents across the view still cover it.
@@ -471,17 +465,13 @@ Varyings Vert(Attributes v){
  #if defined(DOTS_INSTANCING_ON)
  o.dotsInstance=GetDOTSInstanceIndex()|((uint)GetDOTSInstanceCrossfadeSnorm8()<<24);
  #endif
- // The proxy is a convex hull drawn as is: its front faces bound the surface from every direction.
- o.positionOS=v.positionOS;o.positionCS=TransformObjectToHClip(v.positionOS);
+ // Every proxy vertex is a strip corner (ImpostorProxy.BuildStrips); its marker is replaced by its place on the card.
  #if defined(IMPOSTOR_USE_STATE)
- [branch]if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){
+ {
   float3 originOS,directionOS;LoadInstanceViewer(originOS,directionOS);
-  [branch]if(v.positionOS.z>IMPOSTOR_STRIP_MARKER*.75){
-   float3 corner;
-   if(!ImpostorStripCorner(v.positionOS,originOS,directionOS,IMPOSTOR_STATE_BUFFER[ImpostorStateIndex()].w&32767u,corner)){o.positionCS=0;return o;}
-   o.positionOS=corner;
-  }else o.positionOS=ImpostorBillboard(v.positionOS.xy,originOS,directionOS);
-  o.positionCS=TransformObjectToHClip(o.positionOS);
+  float3 corner;
+  if(!ImpostorStripCorner(v.positionOS,originOS,directionOS,IMPOSTOR_STATE_BUFFER[ImpostorStateIndex()].w&32767u,corner)){o.positionCS=0;return o;}
+  o.positionOS=corner;o.positionCS=TransformObjectToHClip(o.positionOS);
  }
  #ifdef IMPOSTOR_SHADOW
  o.positionCS=ApplyShadowClamping(o.positionCS);
@@ -506,12 +496,12 @@ Varyings Vert(Attributes v){
  #ifdef IMPOSTOR_DEBUG_CAPTURE
  direction=ImpostorWorldToObjectDir(_BakeDirectionWS);o.directionOS=-direction;
  #endif
- [branch]if(v.positionOS.z>IMPOSTOR_STRIP_MARKER*.75){
+ {
   float stripCell,stripUpper;float2 stripFraction;ImpostorSelectCell(direction,_Frames,stripCell,stripUpper,stripFraction);
   float3 corner;
   if(!ImpostorStripCorner(v.positionOS,o.originOS,o.directionOS,ImpostorPackCell(stripCell,stripUpper),corner)){Varyings collapsed=(Varyings)0;return collapsed;}
   o.positionOS=corner;o.positionCS=TransformObjectToHClip(o.positionOS);
- }else if(v.positionOS.z>IMPOSTOR_BILLBOARD_MARKER*.5){o.positionOS=ImpostorBillboard(v.positionOS.xy,o.originOS,o.directionOS);o.positionCS=TransformObjectToHClip(o.positionOS);}
+ }
  #ifdef IMPOSTOR_SHADOW
  o.positionCS=ApplyShadowClamping(o.positionCS);
  #endif
@@ -628,27 +618,17 @@ void AccumulateView(ImpostorView view,float surfaceFocus,float nearestHit,float 
  #endif
  distance+=view.hitTime*w;weight+=w;
 }
-// The view ray through a proxy point and its interval inside the baked volume.
+// The view ray through a proxy point and the distance along it where reconstruction starts. Strip cards and the bounding
+// quad lie on the bounding box's near support plane, in front of the whole volume, and strip rows were baked to drop
+// every ray that misses the volume (BakeStrips.compute), so rays start on the proxy.
 float2 ImpostorViewRay(float3 positionOS,ImpostorInstanceView iv,out float3 origin,out float3 ray){
  origin=iv.originOS;ray=normalize(positionOS-origin);
  if(dot(iv.directionOS,iv.directionOS)>.5){ray=iv.directionOS;origin=positionOS-ray*(_CaptureRadius*4);}
- // A strip lies on the bounding box's near support plane, in front of the whole volume, and its rows were baked to
- // drop every ray that misses it (BakeStrips.compute). Its fragments start on the strip and skip the 14-plane test.
- [branch]if(_StripProxy>.5)return float2(dot(positionOS-origin,ray),1e20);
- return IntersectProxyVolume(origin,ray);
+ return float2(dot(positionOS-origin,ray),1e20);
 }
-Hit Reconstruct(float3 positionOS,float3 centroidOS,ImpostorInstanceView iv){
+Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  float3 origin,ray;
  float2 proxyInterval=ImpostorViewRay(positionOS,iv,origin,ray);
- #if defined(IMPOSTOR_COVERAGE_MASK)
- // On an MSAA target a proxy only one or two pixels wide covers some samples of pixels whose centre lies outside it.
- // Their centre ray misses the volume, so those samples were dropped, while pixels with their centre inside keep only
- // their covered samples: tiny trees lost a large share of their coverage, more with every doubling of MSAA. Such a
- // pixel aims its ray at the centroid of its covered samples instead.
- [branch]if(IsAlphaToMaskAvailable()&&proxyInterval.y<=max(proxyInterval.x,0)){
-  positionOS=centroidOS;proxyInterval=ImpostorViewRay(positionOS,iv,origin,ray);
- }
- #endif
  positionOS=origin+ray*max(proxyInterval.x,0);
  Hit h=(Hit)0;float weight=0;float distance=0;float nearestHit=1e20;
  ImpostorView view0=PrepareView(iv.frames.x,iv.weights.x,iv.rect0,origin,ray);
@@ -781,13 +761,7 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  [branch]if(ImpostorQuadHidden(LOAD_TEXTURE2D_X(_ImpostorOpaqueDepth,uint2(v.positionCS.xy)).r,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
  #endif
  ImpostorInstanceView iv=ImpostorGetView(v);
- // Evaluated outside the branches that use it, in uniform control flow.
- #if defined(SHADER_API_METAL) || defined(SHADER_API_GLES3) || defined(SHADER_API_WEBGPU)
- float3 centroidOS=v.positionOS;
- #else
- float3 centroidOS=EvaluateAttributeCentroid(v.positionOS);
- #endif
- Hit h=Reconstruct(v.positionOS,centroidOS,iv);
+ Hit h=Reconstruct(v.positionOS,iv);
  #if defined(LOD_FADE_CROSSFADE)
  LODFadeCrossFade(v.positionCS);
  #endif

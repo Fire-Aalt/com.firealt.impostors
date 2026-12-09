@@ -696,15 +696,21 @@ namespace Impostors.Samples.Benchmark
             };
             report.RenderTargetWidth = Camera.targetTexture ? Camera.targetTexture.width : Screen.width;
             report.RenderTargetHeight = Camera.targetTexture ? Camera.targetTexture.height : Screen.height;
-            report.HullProxy = true;
+            report.HullProxy = false;
             report.SelfShadowsEnabled = Array.TrueForAll(definitions, definition => definition.HasValidSelfShadowVolume);
             report.CaptureGridAxis = definitions[0].Frames;
             report.PixelsPerCapturedView = definitions[0].Resolution;
             report.EquivalentAtlasResolution = report.CaptureGridAxis * report.PixelsPerCapturedView;
-            Mesh hull = ImpostorProxy.BuildPrototypeHull(definitions[0], ImpostorWorldRenderer.HullDetail);
-            report.ProxyVertices = hull.vertexCount;
-            report.ProxyTriangles = (int)hull.GetIndexCount(0) / 3;
-            UnityEngine.Object.DestroyImmediate(hull);
+            // The densest strip level the first prototype draws; shared meshes are never destroyed.
+            int stripLevel = 0;
+            while (stripLevel < ImpostorStripLayout.CAMERA_LEVELS - 1 && (definitions[0].StripLevels & (1 << stripLevel)) == 0)
+            {
+                stripLevel++;
+            }
+
+            Mesh proxy = ImpostorProxy.SharedStrips(stripLevel);
+            report.ProxyVertices = proxy.vertexCount;
+            report.ProxyTriangles = (int)proxy.GetIndexCount(0) / 3;
             report.Passed = report.FrameP95Ms <= MillisecondsPerSecond / RequiredFramesPerSecond
                 && report.CullingP95Ms < RequiredCullingCpuMs && report.ManagedAllocationMaximum == 0
                 && report.ImpostorGpuBytes < MaximumImpostorGpuBytes && report.Width == BenchmarkWidth

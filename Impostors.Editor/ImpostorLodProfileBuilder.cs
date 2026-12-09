@@ -70,7 +70,7 @@ namespace Impostors.Editor
 
         private static void RequireBakedSource(ImpostorDefinition definition)
         {
-            if (!definition || !definition.SourcePrefab || !definition.IsValid)
+            if (!definition || !definition.SourcePrefab || !definition.HasBakedCapture)
             {
                 throw new ArgumentException(MISSING_LODS);
             }

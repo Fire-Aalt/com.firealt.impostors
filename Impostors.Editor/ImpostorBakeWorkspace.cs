@@ -28,7 +28,6 @@ namespace Impostors.Editor
             }
 
             Track(definition);
-            Track(definition.Proxy);
             Track(definition.Material);
             Track(definition.BaseColor);
             Track(definition.Surface);
@@ -38,6 +37,7 @@ namespace Impostors.Editor
             Track(definition.Emission);
             Track(definition.FrameRectangles);
             Track(definition.SelfShadowVolume);
+            Track(definition.StripRows);
             if (definition.LodData?.MeshLevels == null)
             {
                 return;

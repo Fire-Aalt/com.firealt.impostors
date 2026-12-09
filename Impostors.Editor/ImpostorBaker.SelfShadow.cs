@@ -200,7 +200,7 @@ namespace Impostors.Editor
 
         private static bool IsValidSelfShadowSource(ImpostorDefinition definition)
         {
-            if (!definition || !definition.IsValid || definition.Frames < 2 || string.IsNullOrEmpty(definition.ContentHash))
+            if (!definition || !definition.HasBakedCapture || definition.Frames < 2 || string.IsNullOrEmpty(definition.ContentHash))
             {
                 return false;
             }

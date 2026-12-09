@@ -28,7 +28,6 @@ namespace Impostors.Tests
         private const string DRAW_COMMANDS = "drawCommands";
         private const string BRG = "_brg";
         private const string STATISTICS_MUST_PUBLISH_THE_NEWEST_COMPLETED_CAMERA_REGARDLESS = "Statistics must publish the newest completed camera, regardless of completion order.";
-        private const string RUNTIME_PROXY = " Runtime proxy";
         private const string A_VIEW_PACKED_ONE_INSTANCE_MORE_THAN_ONCE = "A view packed one instance more than once.";
 
         [Test]
@@ -180,10 +179,9 @@ namespace Impostors.Tests
             {
                 BatchDrawCommand command = output.drawCommands[commandIndex];
                 Assert.That(command.flags, Is.EqualTo(BatchDrawCommandFlags.None));
-                string meshName = brg.GetRegisteredMesh(command.meshID).name;
-                // Each impostor registers a hull, a reduced hull and a quad, all named after the definition's runtime proxy.
-                int prototype = Array.FindIndex(data.Definitions, definition => meshName.StartsWith(definition.name + RUNTIME_PROXY));
-                Assert.That(prototype, Is.GreaterThanOrEqualTo(0));
+                Assert.That(brg.GetRegisteredMesh(command.meshID), Is.Not.Null);
+                // Proxy meshes are shared between prototypes; each prototype has its own batch.
+                long prototype = command.batchID.value;
                 for (int offset = 0; offset < command.visibleCount; offset++)
                 {
                     int index = output.visibleInstances[(int)command.visibleOffset + offset];

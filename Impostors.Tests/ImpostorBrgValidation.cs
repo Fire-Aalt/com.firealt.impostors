@@ -109,7 +109,6 @@ namespace Impostors.Editor
             }
 
             var definitions = new ImpostorDefinition[2];
-            var sourceProxies = new Mesh[2];
             ImpostorRenderData data = null;
             ImpostorRenderData smaller = null;
             ImpostorWorldRenderer renderer = null;
@@ -118,7 +117,7 @@ namespace Impostors.Editor
             var report = new Report
             {
                 Placements = placementCount,
-                HullProxy = true
+                HullProxy = false
             };
             try
             {
@@ -132,8 +131,6 @@ namespace Impostors.Editor
 
                     definitions[prototype] = Object.Instantiate(source);
                     definitions[prototype].hideFlags = HideFlags.HideAndDontSave;
-                    sourceProxies[prototype] = Object.Instantiate(source.Proxy);
-                    definitions[prototype].Proxy = sourceProxies[prototype];
                 }
 
                 data = CreateData(definitions, placementCount);
@@ -211,14 +208,7 @@ namespace Impostors.Editor
                 report.Batched = report.NativeMeasurementAvailable && report.NativeCounterIsolationPassed && report.SubmittedInstances == placementCount && report.NativeForwardInstances == placementCount && report.NativeForwardDrawCalls > 0 && report.NativeForwardDrawCalls < placementCount / 16;
                 renderer.SetData(data);
                 report.DatasetReplacementPassed = true;
-                // The renderer must own the registered proxy, rather than relying on the source asset's lifetime.
-                for (int prototype = 0; prototype < definitions.Length; prototype++)
-                {
-                    definitions[prototype].Proxy = null;
-                    Object.DestroyImmediate(sourceProxies[prototype]);
-                    sourceProxies[prototype] = null;
-                }
-
+                // Registered proxies are the shared strip and quad meshes, never the source assets.
                 report.SourceMeshReleasePassed = renderer.HasValidRegistrations;
                 if (!report.SourceMeshReleasePassed)
                 {
@@ -297,14 +287,6 @@ namespace Impostors.Editor
                 {
                     target.Release();
                     Object.DestroyImmediate(target);
-                }
-
-                foreach (Mesh mesh in sourceProxies)
-                {
-                    if (mesh)
-                    {
-                        Object.DestroyImmediate(mesh);
-                    }
                 }
 
                 foreach (ImpostorDefinition definition in definitions)

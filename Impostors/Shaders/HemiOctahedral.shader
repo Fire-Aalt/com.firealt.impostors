@@ -2,8 +2,6 @@ Shader "Impostors/Hemi Octahedral" {
  Properties {
  [HideInInspector] _ProxyBoundsMin("Proxy bounds min",Vector)=(0,0,0,0)
  [HideInInspector] _ProxyBoundsMax("Proxy bounds max",Vector)=(0,0,0,0)
- [HideInInspector] _ProxyDiagonalMin("Proxy diagonal min",Vector)=(0,0,0,0)
- [HideInInspector] _ProxyDiagonalMax("Proxy diagonal max",Vector)=(0,0,0,0)
 
  [MainColor] _BaseColor("Base Color tint",Color)=(1,1,1,1)
  _BaseColorGain("Base Color gain",Range(0,4))=1
@@ -49,7 +47,6 @@ Shader "Impostors/Hemi Octahedral" {
  [HideInInspector] _StripPixels("Strip level minimum pixels",Vector)=(0,0,0,0)
  [HideInInspector] _StripDistances("Strip level minimum distances",Vector)=(0,0,0,0)
  [HideInInspector] _StripElevation("Strip lowest view elevation sine",Float)=-1
- [HideInInspector] _StripProxy("Drawn as strip proxies",Float)=0
  [HideInInspector] _FarThinning("Far thinning distances",Vector)=(0,0,0,0)
  [HideInInspector] _BoundsMin("Bounds min",Vector)=(0,0,0,0)
  [HideInInspector] _BoundsMax("Bounds max",Vector)=(0,0,0,0)
@@ -90,7 +87,6 @@ Shader "Impostors/Hemi Octahedral" {
  // URP's opaque pass only keeps impostor pixels that this pass wrote, so it must never be skipped while compiling.
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
- #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -107,7 +103,6 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
- #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -126,7 +121,6 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
- #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -144,7 +138,6 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
- #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -162,7 +155,6 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma target 5.0
  #pragma use_dxc vulkan
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
- #pragma multi_compile_local _ _IMPOSTOR_VERTEX_VIEW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag

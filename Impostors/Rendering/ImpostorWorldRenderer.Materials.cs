@@ -103,7 +103,7 @@ namespace Impostors
 #endif
 
         private void TrackMaterial(Material source, Material target, ImpostorDefinition definition = null,
-            bool nativeFade = false, bool vertexView = false, bool stripProxy = false)
+            bool nativeFade = false)
         {
             var binding = new MaterialBinding
             {
@@ -114,15 +114,12 @@ namespace Impostors
                 Checksum = source.ComputeCRC(),
                 Cutoff = definition ? definition.Cutoff : 0,
                 NativeFade = nativeFade,
-                VertexView = vertexView,
-                StripProxy = stripProxy,
             };
             _materialBindings.Add(binding);
             if (definition)
             {
                 binding.ApplyForwardPassState();
                 binding.ApplyLiveShadows();
-                binding.ApplyStripProxy();
             }
         }
 
@@ -138,12 +135,6 @@ namespace Impostors
 
             /// <summary>Draws crossfading impostors, which stay in URP's opaque pass at every Render Scale.</summary>
             public bool NativeFade;
-
-            /// <summary>Draws full hulls, which read instance state per vertex rather than per pixel.</summary>
-            public bool VertexView;
-
-            /// <summary>Draws strip proxies (ImpostorStripLayout).</summary>
-            public bool StripProxy;
             public Vector3 FarThinning;
 
             /// <summary>Copies the source material when it changed since the last copy. Returns whether it did.</summary>
@@ -172,22 +163,12 @@ namespace Impostors
                     ConfigureImpostorMaterial(Target, Definition);
                     ApplyForwardPassState();
                     ApplyLiveShadows();
-                    ApplyStripProxy();
                 }
 
                 Checksum = checksum;
                 Cutoff = cutoff;
                 FarThinning = thinning;
                 return true;
-            }
-
-            /// <summary>Copying the source material resets the flag, so it is reapplied after every copy.</summary>
-            public void ApplyStripProxy()
-            {
-                if (Target)
-                {
-                    Target.SetFloat(ImpostorShaderProperties.StripProxy, StripProxy ? 1 : 0);
-                }
             }
 
             /// <summary>Copying the source material resets the flag, so it is reapplied after every copy.</summary>
@@ -207,7 +188,6 @@ namespace Impostors
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE, !NativeFade);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_ONLY_LIGHT_MODE, _urpPrepassDraws);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_NORMALS_LIGHT_MODE, _urpPrepassDraws);
-                CoreUtils.SetKeyword(Target, ImpostorShaderKeywords.VERTEX_VIEW, VertexView);
                 // Fading impostors clear the bit, so a nearer crossfading tree is never covered by the composite.
                 Target.SetFloat(ImpostorShaderProperties.StencilRef, NativeFade ? 0 : _primedStencilBit);
                 Target.SetFloat(ImpostorShaderProperties.StencilWriteMask, _primedStencilBit);

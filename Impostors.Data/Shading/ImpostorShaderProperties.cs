@@ -129,12 +129,6 @@ namespace Impostors.Data
         public const string PROXY_BOUNDS_MAX_NAME = "_ProxyBoundsMax";
         public static readonly int ProxyBoundsMax = Shader.PropertyToID(PROXY_BOUNDS_MAX_NAME);
 
-        public const string PROXY_DIAGONAL_MIN_NAME = "_ProxyDiagonalMin";
-        public static readonly int ProxyDiagonalMin = Shader.PropertyToID(PROXY_DIAGONAL_MIN_NAME);
-
-        public const string PROXY_DIAGONAL_MAX_NAME = "_ProxyDiagonalMax";
-        public static readonly int ProxyDiagonalMax = Shader.PropertyToID(PROXY_DIAGONAL_MAX_NAME);
-
         /// <summary>Set by the renderer: 1 when its impostors render into the main light's shadow map.</summary>
         public const string LIVE_SHADOWS_NAME = "_ImpostorLiveShadows";
         public static readonly int LiveShadows = Shader.PropertyToID(LIVE_SHADOWS_NAME);
@@ -232,8 +226,6 @@ namespace Impostors.Data
         public const string STRIP_ELEVATION_NAME = "_StripElevation";
         public static readonly int StripElevation = Shader.PropertyToID(STRIP_ELEVATION_NAME);
 
-        public const string STRIP_PROXY_NAME = "_StripProxy";
-        public static readonly int StripProxy = Shader.PropertyToID(STRIP_PROXY_NAME);
         public const string FAR_THINNING_NAME = "_FarThinning";
         public static readonly int FarThinning = Shader.PropertyToID(FAR_THINNING_NAME);
 

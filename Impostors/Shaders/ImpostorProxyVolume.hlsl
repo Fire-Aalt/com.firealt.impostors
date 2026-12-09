@@ -1,8 +1,8 @@
 #ifndef IMPOSTOR_PROXY_VOLUME
 #define IMPOSTOR_PROXY_VOLUME
 
-// The baked 14-DOP is seven pairs of parallel planes. View rays are clipped to it, so a looser drawn
-// proxy never reconstructs a surface outside the captured volume.
+// The baked 14-DOP is seven pairs of parallel planes (ImpostorDefinition.Bounds, DiagonalMin, DiagonalMax). The strip
+// bake clips view rays to it, so strip rows never enclose a surface outside the captured volume.
 float4 ProxyDiagonals(float3 value)
 {
     return float4(value.x + value.y + value.z, value.x + value.y - value.z,

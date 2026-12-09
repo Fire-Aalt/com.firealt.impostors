@@ -116,16 +116,14 @@ namespace Impostors
             }
         }
 
-        private void TrackStateMaterials(int prototype, Material hullMaterial, Material smallMaterial, Material fadeMaterial)
+        private void TrackStateMaterials(int prototype, Material material, Material fadeMaterial)
         {
             while (_stateMaterials.Count <= prototype)
             {
                 _stateMaterials.Add(null);
             }
 
-            _stateMaterials[prototype] = fadeMaterial
-                ? new[] { hullMaterial, smallMaterial, fadeMaterial }
-                : new[] { hullMaterial, smallMaterial };
+            _stateMaterials[prototype] = fadeMaterial ? new[] { material, fadeMaterial } : new[] { material };
         }
 
         private void ClearInstanceState()
@@ -133,7 +131,6 @@ namespace Impostors
             _stateMaterials.Clear();
             _proxyPrototypes.Clear();
             _proxyLevelCounts.Clear();
-            _proxyHulls.Clear();
             _cameraRanges.Clear();
             _lightRanges.Clear();
             _rangesPass = -1;
