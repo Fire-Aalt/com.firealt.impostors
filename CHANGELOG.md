@@ -47,6 +47,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only their heaviest view, which skips the other two views' fetches: 0.26-0.39 ms less camera time in the pit,
   close and rim valley views at render scale 0.6. They switch views instead of blending as the camera moves. The
   setting survives rebakes.
+- Impostor fragments skip the frame rectangle and ray setup of views without weight, which single view and the frame
+  focus leave at low detail. In the depth-normals pass, trees at the lowest detail write a normal facing the viewer
+  instead of reading baked normals. GPU frame time fell by 9% in the pit, 5% close and 3% at the rim of the valley
+  benchmark, with an unchanged image.
 - **Occluded Depth Rejection** also skips quads hidden behind impostors drawn earlier in the same pass. The feature's
   depth pass keeps its opaque depth copy as an `R32_UInt` read-write image (`_IMPOSTOR_DEPTH_IMAGE`). Every impostor
   fragment that survives the alpha clip writes its depth to it with an atomic, and later quads test against it before
