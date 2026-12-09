@@ -25,7 +25,8 @@ namespace Impostors
 
         GraphicsBuffer m_DestinationBuffer;
 
-        BufferPool m_UploadBufferPool;
+        // Shared by every uploader of a renderer, which also owns it.
+        UploadChunkPool m_Pool;
 
         NativeArray<MappedBuffer> m_MappedBuffers;
 
@@ -43,18 +44,14 @@ namespace Impostors
         int m_OperationsBaseID;
         int m_ReplaceOperationSize;
 
-        int m_RequestedUploadBufferPoolMaxSizeBytes;
-        bool m_PruneUploadBufferPool;
-
         /// <summary>
         /// Constructs a new sparse uploader with the specified buffer as the target.
         /// </summary>
         /// <param name="destinationBuffer">The target buffer to write uploads into.</param>
-        /// <param name="bufferChunkSize">The upload buffer chunk size.</param>
+        /// <param name="pool">The upload chunks to write into. The caller owns the pool and starts its frames.</param>
         /// <exception cref="ArgumentNullException">Thrown when <paramref name="destinationBuffer"/> is null.</exception>
         /// <exception cref="ArgumentException">Thrown when <paramref name="destinationBuffer"/> is invalid or has an incompatible target type.</exception>
-        /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="bufferChunkSize"/> is less than or equal to zero.</exception>
-        public SparseUploader(GraphicsBuffer destinationBuffer, int bufferChunkSize = 16 * 1024 * 1024)
+        internal SparseUploader(GraphicsBuffer destinationBuffer, UploadChunkPool pool)
         {
             if (destinationBuffer == null)
                 throw new ArgumentNullException(nameof(destinationBuffer), "Destination buffer cannot be null.");
@@ -65,14 +62,11 @@ namespace Impostors
             if ((destinationBuffer.target & GraphicsBuffer.Target.Raw) != GraphicsBuffer.Target.Raw)
                 throw new ArgumentException("Destination buffer must have Raw target type for sparse uploading.", nameof(destinationBuffer));
 
-            if (bufferChunkSize <= 0)
-                throw new ArgumentOutOfRangeException(nameof(bufferChunkSize), bufferChunkSize, "Buffer chunk size must be greater than zero.");
-
-            m_BufferChunkSize = bufferChunkSize;
+            m_Pool = pool ?? throw new ArgumentNullException(nameof(pool));
+            m_BufferChunkSize = pool.ChunkBytes;
 
             m_DestinationBuffer = destinationBuffer;
 
-            m_UploadBufferPool = new BufferPool(m_BufferChunkSize / 4, 4, GraphicsBuffer.Target.Raw, GraphicsBuffer.UsageFlags.None);
             m_MappedBuffers = new NativeArray<MappedBuffer>();
 
             m_ThreadData = (ThreadedSparseUploaderData*)UnsafeUtility.Malloc(sizeof(ThreadedSparseUploaderData),
@@ -92,9 +86,6 @@ namespace Impostors
 
             m_CurrentFrameUploadSize = 0;
             m_MaxUploadSize = 0;
-
-            m_RequestedUploadBufferPoolMaxSizeBytes = 0;
-            m_PruneUploadBufferPool = false;
         }
 
         /// <summary>
@@ -102,7 +93,7 @@ namespace Impostors
         /// </summary>
         public void Dispose()
         {
-            m_UploadBufferPool.Dispose();
+            FrameCleanup();
             UnsafeUtility.Free(m_ThreadData, Allocator.Persistent);
         }
 
@@ -177,12 +168,11 @@ namespace Impostors
 
             for(int i = 0; i < numBuffersNeeded; ++i)
             {
-                var id = m_UploadBufferPool.GetBufferId();
-                var data = m_UploadBufferPool.GetStagingFromId(id);
+                var id = m_Pool.Take(out byte* data);
                 var marker = MappedBuffer.PackMarker(0, m_BufferChunkSize);
                 m_MappedBuffers[i] = new MappedBuffer
                 {
-                    m_Data = (byte*)data.GetUnsafePtr(),
+                    m_Data = data,
                     m_Marker = marker,
                     m_BufferID = id,
                 };
@@ -247,23 +237,16 @@ namespace Impostors
                 MappedBuffer.UnpackMarker(mappedBuffer.m_Marker, out var operationOffset, out var dataOffset);
                 var numOps = (int) (operationOffset / UnsafeUtility.SizeOf<Operation>());
                 var graphicsBufferID = mappedBuffer.m_BufferID;
-                var graphicsBuffer = m_UploadBufferPool.GetBufferFromId(graphicsBufferID);
 
                 if (numOps > 0)
                 {
-                    // Operations fill the chunk from the start and data from the end, so upload just those two ranges.
-                    var words = m_UploadBufferPool.GetStagingFromId(graphicsBufferID).Reinterpret<uint>(sizeof(byte));
-                    int operationWords = (int)((operationOffset + 3) / 4);
-                    int dataWord = (int)(dataOffset / 4);
-                    graphicsBuffer.SetData(words, 0, 0, operationWords);
-                    graphicsBuffer.SetData(words, dataWord, dataWord, words.Length - dataWord);
-
-                    DispatchUploads(numOps, graphicsBuffer);
+                    m_Pool.Commit(graphicsBufferID);
+                    DispatchUploads(numOps, m_Pool.GetBuffer(graphicsBufferID));
                 }
-
-                // SetData copies the staging data now and orders the copy after earlier reads of the buffer, so the
-                // buffer can serve the next commit at once, even within the same frame.
-                m_UploadBufferPool.PutBufferId(graphicsBufferID);
+                else
+                {
+                    m_Pool.Return(graphicsBufferID);
+                }
             }
 
             if (m_MappedBuffers.IsCreated)
@@ -273,42 +256,20 @@ namespace Impostors
         }
 
         /// <summary>
-        /// Requests pruning of upload buffers. The actual release will happen in FrameCleanup.
+        /// Returns the chunks of an upload that was begun but never committed. They stay locked for later uploads.
         /// </summary>
-        /// <param name="requestedMaxSizeRetainedInBytes">Maximum memory target to keep alive in upload buffer pool. Only buffers marked as free will be pruned, so the memory retained might be more than requested.</param>
-        public void PruneUploadBufferPoolOnFrameCleanup(int requestedMaxSizeRetainedInBytes)
-        {
-            m_RequestedUploadBufferPoolMaxSizeBytes = requestedMaxSizeRetainedInBytes;
-            m_PruneUploadBufferPool = true;
-        }
-
-        /// <summary>
-        /// Cleans up internal data and recovers buffers into the free buffer pool.
-        /// </summary>
-        /// <remarks>
-        /// It's best practice to call this once at the end of every frame.
-        /// </remarks>
         public void FrameCleanup()
         {
             var numBuffers = m_ThreadData->m_NumBuffers;
 
             if (numBuffers > 0)
             {
-                // These buffers were never used, so they get returned to the pool at once
                 for (int iBuf = 0; iBuf < numBuffers; ++iBuf)
                 {
-                    var mappedBuffer = m_MappedBuffers[iBuf];
-                    MappedBuffer.UnpackMarker(mappedBuffer.m_Marker, out var operationOffset, out var dataOffset);
-                    m_UploadBufferPool.PutBufferId(mappedBuffer.m_BufferID);
+                    m_Pool.Return(m_MappedBuffers[iBuf].m_BufferID);
                 }
 
                 m_MappedBuffers.Dispose();
-            }
-
-            if (m_PruneUploadBufferPool)
-            {
-                m_UploadBufferPool.PruneFreeBuffers(m_RequestedUploadBufferPoolMaxSizeBytes);
-                m_PruneUploadBufferPool = false;
             }
 
             StepFrame();
@@ -322,7 +283,7 @@ namespace Impostors
         {
             var stats = default(SparseUploaderStats);
 
-            var totalUploadMemory = m_UploadBufferPool.TotalBufferSize;
+            var totalUploadMemory = m_Pool.TotalBytes;
             stats.BytesGPUMemoryUsed = totalUploadMemory;
             stats.BytesGPUMemoryUploadedCurr = m_CurrentFrameUploadSize;
             stats.BytesGPUMemoryUploadedMax = m_MaxUploadSize;

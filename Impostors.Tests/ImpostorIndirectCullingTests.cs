@@ -89,6 +89,31 @@ namespace Impostors.Tests
             Assert.That(scene.IndirectViewCount, Is.LessThanOrEqualTo(3));
         }
 
+        /// <summary>
+        /// Upload frames recover the chunks of passes that retired, so many passes per frame reuse a bounded set.
+        /// </summary>
+        [Test]
+        public void UploadChunksStayBoundedAcrossFramesOfManyPasses()
+        {
+            const int FRAMES = 12;
+            const int PASSES = 8;
+            using var scene = new Scene(BatchCullingViewType.Camera, 4096);
+            for (int frame = 0; frame < FRAMES; frame++)
+            {
+                scene.BeginUploadFrame();
+                for (int pass = 0; pass < PASSES; pass++)
+                {
+                    scene.Cull(scene.EngineContext);
+                    scene.Finish();
+                }
+            }
+
+            UploadChunkPool chunks = scene.VisibleChunks;
+            Assert.That(chunks.InFlightCount, Is.GreaterThan(0), "Passes did not upload through the pool.");
+            int bound = PASSES * (UploadChunkPool.NumFramesInFlight + 2) + PASSES + 1;
+            Assert.That(chunks.BufferCount, Is.LessThanOrEqualTo(bound));
+        }
+
         private sealed class Scene : IDisposable
         {
             private readonly ImpostorDefinition _definition = Object.Instantiate(ImpostorTestAssets.Definition());
@@ -159,6 +184,10 @@ namespace Impostors.Tests
             }
 
             /// <summary>Ends the culling pass the way Unity's finished-culling callback does.</summary>
+            public void BeginUploadFrame() => _renderer.BeginUploadFrame();
+
+            public UploadChunkPool VisibleChunks => (UploadChunkPool)typeof(ImpostorWorldRenderer).GetField("_visibleChunks", Hidden).GetValue(_renderer);
+
             public void Finish()
             {
                 typeof(ImpostorWorldRenderer).GetMethod("OnFinishedCulling", Hidden).Invoke(_renderer, new object[] { IntPtr.Zero });

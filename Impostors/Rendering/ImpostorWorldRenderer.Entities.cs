@@ -231,6 +231,18 @@ namespace Impostors
             }
         }
 
+        /// <summary>Starts an upload frame for every renderer of a world. ImpostorUploadFrameSystem calls it once per frame.</summary>
+        internal static void BeginUploadFrame(World world)
+        {
+            foreach (ImpostorWorldRenderer renderer in LiveRenderers)
+            {
+                if (!renderer._disposed && renderer._entityWorld == world)
+                {
+                    renderer.BeginUploadFrame();
+                }
+            }
+        }
+
         /// <summary>Registers a definition once and returns the blob that binds entities to it.</summary>
         internal BlobAssetReference<ImpostorPrototypeData> EnsurePrototype(ImpostorDefinition definition)
         {

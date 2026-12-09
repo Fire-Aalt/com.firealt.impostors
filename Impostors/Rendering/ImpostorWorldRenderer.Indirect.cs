@@ -39,6 +39,17 @@ namespace Impostors
         /// <summary>Draws camera and shadow views indirectly. Editor picking and selection stay direct.</summary>
         public static bool IndirectDraws = true;
 
+        // Upload chunks for every view's visible lists and draw arguments, locked once per frame by BeginUploadFrame.
+        private readonly UploadChunkPool _visibleChunks = new(VISIBLE_CHUNK_BYTES, "ImpostorVisibleUpload");
+        private readonly UploadChunkPool _argumentChunks = new(ARGUMENT_CHUNK_BYTES, "ImpostorArgumentUpload");
+
+        /// <summary>Starts an upload frame: recovers retired chunks and locks this frame's. Once per frame, outside rendering.</summary>
+        internal void BeginUploadFrame()
+        {
+            _visibleChunks.BeginFrame();
+            _argumentChunks.BeginFrame();
+        }
+
         // Marks Unity's own culling calls, which are the only ones followed by a finished-culling callback.
         private static readonly IntPtr EngineCullingContext = new(1);
         private static readonly ProfilerMarker FinishMarker = new("Impostors.FinishIndirect");
@@ -105,7 +116,7 @@ namespace Impostors
             int visible = math.max(MINIMUM_VISIBLE_CAPACITY, _expectedVisible[slot] + _expectedVisible[slot] / 4);
             int commands = math.max(MINIMUM_ARGUMENT_CAPACITY, _expectedCommands[slot] * 2);
             int operations = math.max(MINIMUM_OPERATION_CAPACITY, _expectedOperations[slot] * 2);
-            view.Indirect ??= new IndirectViewBuffers(visible, commands);
+            view.Indirect ??= new IndirectViewBuffers(visible, commands, _visibleChunks, _argumentChunks);
             IndirectViewBuffers buffers = view.Indirect;
             buffers.EnsureCapacity(visible, commands);
             buffers.Slot = slot;
@@ -186,12 +197,6 @@ namespace Impostors
             Expect(_expectedVisible, slot, target.VisibleCount);
             Expect(_expectedCommands, slot, target.CommandCount);
             Expect(_expectedOperations, slot, view.Scratch.WorkItems.Length);
-            // Upload buffers return to the pool when committed, so the pool only needs one pass's worth with headroom.
-            int retained = (_expectedVisible[slot] + _expectedVisible[slot] / 4) * sizeof(int) * 2;
-            buffers.VisibleUploader.PruneUploadBufferPoolOnFrameCleanup(retained);
-            int retainedArguments = math.max(MINIMUM_ARGUMENT_CAPACITY, _expectedCommands[slot] * 2)
-                * GraphicsBuffer.IndirectDrawIndexedArgs.size * 2;
-            buffers.ArgumentUploader.PruneUploadBufferPoolOnFrameCleanup(retainedArguments);
         }
 
         /// <summary>GPU buffers and uploaders that one view's indirect draws read from.</summary>
@@ -208,12 +213,12 @@ namespace Impostors
             public int LastPass;
             public int Slot;
 
-            public IndirectViewBuffers(int visible, int commands)
+            public IndirectViewBuffers(int visible, int commands, UploadChunkPool visibleChunks, UploadChunkPool argumentChunks)
             {
                 Visible = CreateVisible(visible);
                 Arguments = CreateArguments(commands);
-                VisibleUploader = new SparseUploader(Visible, VISIBLE_CHUNK_BYTES);
-                ArgumentUploader = new SparseUploader(Arguments, ARGUMENT_CHUNK_BYTES);
+                VisibleUploader = new SparseUploader(Visible, visibleChunks);
+                ArgumentUploader = new SparseUploader(Arguments, argumentChunks);
             }
 
             private int ArgumentCapacity => Arguments.count / ARGUMENT_WORDS;

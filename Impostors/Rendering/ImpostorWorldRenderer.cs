@@ -154,6 +154,9 @@ namespace Impostors
 
             CompleteOutstandingViews();
             Clear();
+            // After the views: their uploaders return unwritten chunks to these pools.
+            _visibleChunks.Dispose();
+            _argumentChunks.Dispose();
             _disposed = true;
             _brg.Dispose();
 #if UNITY_EDITOR
