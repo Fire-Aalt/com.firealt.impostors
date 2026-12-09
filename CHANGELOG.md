@@ -39,6 +39,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Impostor material › Single view at lowest detail**, off by default. Trees below *Lowest detail below (px)* read
+  only their heaviest view, which skips the other two views' fetches: 0.26-0.39 ms less camera time in the pit,
+  close and rim valley views at render scale 0.6. They switch views instead of blending as the camera moves. The
+  setting survives rebakes.
 - **Occluded Depth Rejection** also skips quads hidden behind impostors drawn earlier in the same pass. The feature's
   depth pass keeps its opaque depth copy as an `R32_UInt` read-write image (`_IMPOSTOR_DEPTH_IMAGE`). Every impostor
   fragment that survives the alpha clip writes its depth to it with an atomic, and later quads test against it before

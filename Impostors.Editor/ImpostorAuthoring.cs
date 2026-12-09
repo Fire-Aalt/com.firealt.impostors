@@ -33,6 +33,7 @@ namespace Impostors.Editor
             ImpostorShaderProperties.SelfShadowNormalBias, ImpostorShaderProperties.SelfShadowPower,
             ImpostorShaderProperties.ShadowReceiverBias,
             ImpostorShaderProperties.DetailFullPixels, ImpostorShaderProperties.DetailReducedPixels,
+            ImpostorShaderProperties.SingleViewAtLowestDetail,
             ImpostorShaderProperties.AlbedoContrast, ImpostorShaderProperties.AlbedoSaturation,
             ImpostorShaderProperties.AlbedoLift, ImpostorShaderProperties.SpecularStrength,
             ImpostorShaderProperties.SpecularHighlights, ImpostorShaderProperties.EnvironmentReflections,

@@ -38,6 +38,7 @@ Shader "Impostors/Hemi Octahedral" {
  [HideInInspector] _ImpostorStateOffset("Instance state offset",Float)=0
  _DetailFullPixels("Full detail above (px)",Range(0,1024))=160
  _DetailReducedPixels("Lowest detail below (px)",Range(0,1024))=64
+ [ToggleUI] _SingleViewAtLowestDetail("Single view at lowest detail",Float)=0
  [HideInInspector] _SelfShadowVolume("Prefiltered self visibility",3D)="white"{}
  [HideInInspector] _SelfShadowInterior("Self-shadow interior",Vector)=(0,0,0,0)
  [HideInInspector] _SelfShadowPadding("Self-shadow padding",Vector)=(0,0,0,0)

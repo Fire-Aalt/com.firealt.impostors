@@ -93,6 +93,9 @@ namespace Impostors.Data
         public const string DETAIL_REDUCED_PIXELS_NAME = "_DetailReducedPixels";
         public static readonly int DetailReducedPixels = Shader.PropertyToID(DETAIL_REDUCED_PIXELS_NAME);
 
+        public const string SINGLE_VIEW_AT_LOWEST_DETAIL_NAME = "_SingleViewAtLowestDetail";
+        public static readonly int SingleViewAtLowestDetail = Shader.PropertyToID(SINGLE_VIEW_AT_LOWEST_DETAIL_NAME);
+
         public const string METALLIC_NAME = "_Metallic";
         public static readonly int Metallic = Shader.PropertyToID(METALLIC_NAME);
 

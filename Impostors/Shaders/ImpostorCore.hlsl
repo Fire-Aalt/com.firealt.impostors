@@ -41,7 +41,7 @@ float4 _HueVariation, _SpecularTint, _EmissionTint;
 float _SpecularStrength, _SmoothnessOffset, _OcclusionContrast, _OcclusionOffset, _EmissionStrength;
 float _NormalStrength, _MetallicInfluence;
 float _SelfShadowNormalBias, _SelfShadowPower;
-float _DetailFullPixels, _DetailReducedPixels;
+float _DetailFullPixels, _DetailReducedPixels, _SingleViewAtLowestDetail;
 float4 _SelfShadowInterior, _SelfShadowPadding;
 float4 _SubsurfaceScatteringTint;
 float _SubsurfaceScatteringStrength, _SubsurfaceScatteringRoughness, _SubsurfaceScatteringAmbient;
@@ -244,6 +244,18 @@ float4 LoadViewRectangle(float frame)
 }
 
 // Per-instance view state, from the varyings or from the instance state buffer.
+#ifdef IMPOSTOR_CAMERA_DETAIL
+// At the lowest detail, the material can keep only the heaviest view: the other two views' fetches are skipped, which
+// saves about a sixth of the fragment cost of small trees, but the view now switches instead of blending as the
+// camera moves. Every view the strip rows were baked from still lies inside them.
+float3 ImpostorFocusCameraViews(float3 weights,float detail){
+ weights=FocusViewFrames(weights,detail);
+ [branch]if(_SingleViewAtLowestDetail>.5&&detail<=0){
+  weights=weights.x>=weights.y&&weights.x>=weights.z?float3(1,0,0):weights.y>=weights.z?float3(0,1,0):float3(0,0,1);
+ }
+ return weights;
+}
+#endif
 struct ImpostorInstanceView{float3 originOS,directionOS,frames,weights;float4 rect0,rect1,rect2;float detail,hue;
 #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
 ImpostorSelfShadowVaryings selfShadow;
@@ -280,7 +292,7 @@ ImpostorInstanceView LoadInstanceView(){
  iv.frames=ImpostorUnpackFrames(s0.w,_Frames);iv.detail=asfloat(s1.z);
  iv.weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w));
  #ifdef IMPOSTOR_CAMERA_DETAIL
- iv.weights=FocusViewFrames(iv.weights,iv.detail);
+ iv.weights=ImpostorFocusCameraViews(iv.weights,iv.detail);
  #endif
  iv.rect0=LoadViewRectangle(iv.frames.x);iv.rect1=LoadViewRectangle(iv.frames.y);iv.rect2=LoadViewRectangle(iv.frames.z);
  #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
@@ -462,7 +474,7 @@ Varyings Vert(Attributes v){
  o.detail=1;
  #ifdef IMPOSTOR_CAMERA_DETAIL
  o.detail=ImpostorDetail(cameraOS);
- o.weights=FocusViewFrames(o.weights,o.detail);
+ o.weights=ImpostorFocusCameraViews(o.weights,o.detail);
  #endif
  o.rect0=LoadViewRectangle(o.frames.x);o.rect1=LoadViewRectangle(o.frames.y);o.rect2=LoadViewRectangle(o.frames.z);
  #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
