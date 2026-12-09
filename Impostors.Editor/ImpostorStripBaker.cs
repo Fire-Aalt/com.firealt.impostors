@@ -95,6 +95,11 @@ namespace Impostors.Editor
 
             var compute = ImpostorPackageAssets.Load<ComputeShader>(COMPUTE);
             int kernel = compute.FindKernel(KERNEL);
+            if (!compute.IsSupported(kernel))
+            {
+                throw new InvalidOperationException(COMPUTE + " does not compile on this device; no strips were baked.");
+            }
+
             int frames = definition.Frames;
             int triangles = ImpostorStripLayout.Triangles(frames);
             float radius = definition.Radius;
