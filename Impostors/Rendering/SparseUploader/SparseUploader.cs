@@ -40,6 +40,10 @@ namespace Impostors
             public GraphicsFence m_Fence;
             public bool m_Fenced;
 
+            // The rendered frame that committed these buffers. Unity's Vulkan backend tracks a buffer's GPU use per
+            // rendered frame, so it must have ended too before the buffers are locked again.
+            public int m_RenderedFrame;
+
             public FrameData()
             {
                 m_Buffers = new Stack<int>();
@@ -222,13 +226,20 @@ namespace Impostors
         /// the main thread. Counting commits cannot tell when that is safe: the Editor culls one view many times within
         /// a frame. Each frame's buffers are therefore fenced after their copy dispatches and recycled only once the
         /// fence has passed. Fences pass in submission order, so recovery stops at the first unfinished frame.
+        ///
+        /// A fence can pass in the middle of a rendered frame, because the Editor submits work for each of its views.
+        /// Vulkan still counts the buffer as used by the current frame, and locking it again waits for that frame to
+        /// end, which it cannot while the main thread waits: zooming the Scene view out over a large forest hung the
+        /// Editor this way. Buffers committed in the current rendered frame therefore stay out of the pool.
         /// </remarks>
         private void RecoverBuffers()
         {
             int numFree = 0;
+            int renderedFrame = Time.renderedFrameCount;
             if (SystemInfo.supportsGraphicsFence)
             {
-                while (numFree < m_FrameData.Count && m_FrameData[numFree].IsComplete)
+                while (numFree < m_FrameData.Count && m_FrameData[numFree].IsComplete
+                       && m_FrameData[numFree].m_RenderedFrame != renderedFrame)
                 {
                     numFree++;
                 }
@@ -388,6 +399,7 @@ namespace Impostors
                 frameData.m_Fenced = true;
             }
 
+            frameData.m_RenderedFrame = Time.renderedFrameCount;
             m_FrameData.Add(frameData);
 
             if (m_MappedBuffers.IsCreated)
