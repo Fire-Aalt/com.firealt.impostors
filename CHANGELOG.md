@@ -13,8 +13,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   draws impostor normals whenever URP's prepass writes the normals texture. Where URP's own prepass draws impostors,
   Disabled writes a normal facing the viewer instead of reading baked normals. GPU frame time in the valley benchmark
   fell by about 5% (pit 20.6 to 19.4 ms), with an unchanged image.
-- **Strip proxies** are the only impostor proxy. Each impostor draws a camera-facing card cut into 16, 8, 4 or 1
-  rows that follow the outline it can draw from the current view. Every impostor bake bakes the rows, and a
+- **Strip proxies** are the only impostor proxy. Each impostor draws a camera-facing card cut into rows that follow
+  the outline it can draw from the current view: up to 8 near, 4 in the middle distance and 1 far. The bake picks
+  each level's row count per prototype for the fewest shaded lanes, counting the geometry of every row, and the level's
+  mesh has exactly that many rows (the pines use 3–4, 2–3 and 1); levels with equal counts are drawn as one. Every impostor bake bakes the rows, and a
   definition without them is invalid, like one without its textures. Camera GPU time in the pit and valley
   benchmarks fell by 10-28% against hulls. The strip meshes are shared by every prototype and renderer.
 - **Impostor Definition › Far thinning min/max distance and remaining.** Game cameras leave out instances between the

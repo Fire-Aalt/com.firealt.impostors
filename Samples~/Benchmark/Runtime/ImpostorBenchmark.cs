@@ -708,7 +708,7 @@ namespace Impostors.Samples.Benchmark
                 stripLevel++;
             }
 
-            Mesh proxy = ImpostorProxy.SharedStrips(stripLevel);
+            Mesh proxy = ImpostorProxy.SharedStrips(stripLevel, definitions[0].StripRowCounts[stripLevel]);
             report.ProxyVertices = proxy.vertexCount;
             report.ProxyTriangles = (int)proxy.GetIndexCount(0) / 3;
             report.Passed = report.FrameP95Ms <= MillisecondsPerSecond / RequiredFramesPerSecond

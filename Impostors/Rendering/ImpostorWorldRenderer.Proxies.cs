@@ -75,8 +75,10 @@ namespace Impostors
         }
 
         /// <summary>
-        /// Registers the baked strip levels: 16, 8, 4 and 1 rows, each drawn down to the screen height it was baked for.
-        /// Every level reads instance state, and the first one fades with the last mesh LOD.
+        /// Registers the baked strip levels, each drawn down to the screen height it was baked for with a mesh of the rows the
+        /// bake chose for it. Consecutive levels with the same row count share one level and mesh: the vertex shader picks
+        /// the coarser level's rows by the drawn size. Every level reads instance state, and the first one fades with the
+        /// last mesh LOD.
         /// </summary>
         private void RegisterImpostorLevel(ImpostorDefinition definition, ImpostorLodData profile, int prototype,
             BatchID batch, List<RenderLod> lods)
@@ -88,16 +90,27 @@ namespace Impostors
 
             int first = lods.Count;
             bool firstLevel = true;
-            for (int level = 0; level < ImpostorStripLayout.CAMERA_LEVELS; level++)
+            int level = 0;
+            while (level < ImpostorStripLayout.CAMERA_LEVELS)
             {
                 if ((definition.StripLevels & (1 << level)) == 0)
                 {
+                    level++;
                     continue;
                 }
 
-                AddLevel(ImpostorProxy.SharedStrips(level), definition.StripScreenHeights[level],
+                int rows = definition.StripRowCounts[level];
+                int last = level;
+                while (last + 1 < ImpostorStripLayout.CAMERA_LEVELS && (definition.StripLevels & (1 << (last + 1))) != 0
+                    && definition.StripRowCounts[last + 1] == rows)
+                {
+                    last++;
+                }
+
+                AddLevel(ImpostorProxy.SharedStrips(level, rows), definition.StripScreenHeights[last],
                     firstLevel ? fadeMaterial : null);
                 firstLevel = false;
+                level = last + 1;
             }
 
             _proxyLods.Add(first);

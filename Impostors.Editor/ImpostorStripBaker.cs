@@ -48,6 +48,11 @@ namespace Impostors.Editor
         // Extra lanes a strip launches per pixel of its width: its diagonal and its row boundary shade the 2x2 quads along
         // them twice (Documentation/ImpostorsHistory/StripProxyResearch.md).
         private const float OVERSHADE_LANES = 3.5f;
+        // What one row of a strip mesh costs every instance drawn with it, whether the row is used or collapsed, in the
+        // lanes of the cost model: four vertices through the strip vertex shader in the depth, colour and shadow passes,
+        // and two triangles through setup. The impostor fragment shader is far heavier than the strip vertex shader, so a
+        // row costs a few lanes, against the tens of lanes an extra row boundary costs at the pines' level sizes.
+        private const float GEOMETRY_LANES_PER_ROW = 4;
         private const float SHADOW_TARGET_PIXELS_FOUR = 64;
         private const float SHADOW_TARGET_PIXELS_ONE = 16;
 
@@ -70,6 +75,9 @@ namespace Impostors.Editor
             public float FixedDetail;
             public float TargetPixels;
             public float Threshold;
+
+            /// <summary>Camera set index, or -1 for a shadow set.</summary>
+            public int Set;
         }
 
         private struct Job
@@ -143,12 +151,14 @@ namespace Impostors.Editor
                     TargetPixels = Mathf.Sqrt(Mathf.Max(low, .02f) * Mathf.Min(high, 1)) * REFERENCE_SCREEN_PIXELS
                         * diameterPerScreen,
                     Threshold = sharpened,
+                    Set = i,
                 };
                 levels.Add(level);
             }
 
-            levels.Add(new Level { Rows = 4, Offset = ImpostorStripLayout.SHADOW_FOUR, FixedDetail = 1, TargetPixels = SHADOW_TARGET_PIXELS_FOUR, Threshold = clip });
-            levels.Add(new Level { Rows = 1, Offset = ImpostorStripLayout.SHADOW_ONE, FixedDetail = 1, TargetPixels = SHADOW_TARGET_PIXELS_ONE, Threshold = clip });
+            levels.Add(new Level { Rows = 4, Offset = ImpostorStripLayout.SHADOW_FOUR, FixedDetail = 1, TargetPixels = SHADOW_TARGET_PIXELS_FOUR, Threshold = clip, Set = -1 });
+            levels.Add(new Level { Rows = 1, Offset = ImpostorStripLayout.SHADOW_ONE, FixedDetail = 1, TargetPixels = SHADOW_TARGET_PIXELS_ONE, Threshold = clip, Set = -1 });
+            var rowCounts = Vector3Int.zero;
 
             var directions = new List<Vector4>();
             var jobs = new List<Job>();
@@ -178,9 +188,40 @@ namespace Impostors.Editor
             compute.SetBuffer(kernel, "_Extents", extentBuffer);
             compute.SetInt("_GridSize", gridSize);
             compute.SetFloat("_CardExtent", CARD_EXTENT);
+            var lowsPerJob = new float[jobs.Count][];
+            var highsPerJob = new float[jobs.Count][];
+            var weights = new float[jobs.Count];
+            for (int j = 0; j < jobs.Count; j++)
+            {
+                lowsPerJob[j] = new float[gridSize];
+                highsPerJob[j] = new float[gridSize];
+                weights[j] = ViewWeight(jobs[j], directions);
+            }
+
             for (int l = 0; l < levels.Count; l++)
             {
                 Level level = levels[l];
+                if (level.Set < 0 && level.Rows > 1)
+                {
+                    // Every mesh of two or more rows draws the multi-row shadow set on its first rows, so the set never has
+                    // more rows than the smallest of those meshes.
+                    int smallest = int.MaxValue;
+                    for (int s = 0; s < ImpostorStripLayout.CAMERA_LEVELS; s++)
+                    {
+                        if (rowCounts[s] > 1)
+                        {
+                            smallest = Mathf.Min(smallest, rowCounts[s]);
+                        }
+                    }
+
+                    if (smallest == int.MaxValue)
+                    {
+                        continue;
+                    }
+
+                    level.Rows = Mathf.Min(level.Rows, smallest);
+                }
+
                 EditorUtility.DisplayProgressBar("Baking strips", definition.name, l / (float)levels.Count);
                 float[] inverseDistances = InverseDistances(level.InverseDistance, support, out float distanceStep);
                 var packed = new Vector4[16];
@@ -215,12 +256,17 @@ namespace Impostors.Editor
                 extentBuffer.GetData(extents);
                 Parallel.For(0, jobs.Count, j =>
                 {
-                    Job job = jobs[j];
-                    float[] lows = new float[gridSize], highs = new float[gridSize];
-                    Widen(extents, j * stride, gridSize, job, inverseDistances, distanceStep, support,
-                        lows, highs);
-                    Cut(lows, highs, gridSize, level, texels, job.Triangle);
+                    Widen(extents, j * stride, gridSize, jobs[j], inverseDistances, distanceStep, support,
+                        lowsPerJob[j], highsPerJob[j]);
                 });
+
+                if (level.Set >= 0)
+                {
+                    level.Rows = ChooseRows(lowsPerJob, highsPerJob, weights, gridSize, level);
+                    rowCounts[level.Set] = level.Rows;
+                }
+
+                Parallel.For(0, jobs.Count, j => Cut(lowsPerJob[j], highsPerJob[j], gridSize, level, texels, jobs[j].Triangle));
             }
 
             EditorUtility.ClearProgressBar();
@@ -229,7 +275,60 @@ namespace Impostors.Editor
                 CopyMissingBelow(texels, triangle, triangles, jobs);
             }
 
-            Store(definition, texels, triangles, levelMask, screenHeights, pixels, distances);
+            Store(definition, texels, triangles, levelMask, rowCounts, screenHeights, pixels, distances);
+        }
+
+        /// <summary>
+        /// How much a blend triangle's rows count when choosing a mesh's row count: its share of view directions, which are
+        /// sampled at even spacing, weighted by the cosine of its elevation, since trees are mostly seen from the side.
+        /// </summary>
+        private static float ViewWeight(Job job, List<Vector4> directions)
+        {
+            Vector3 sum = Vector3.zero;
+            for (int i = 0; i < job.DirectionCount; i++)
+            {
+                sum += (Vector3)directions[job.DirectionOffset + i];
+            }
+
+            float elevation = Mathf.Asin(Mathf.Clamp(sum.normalized.y, -1, 1));
+            return job.DirectionCount * Mathf.Max(Mathf.Cos(elevation), .05f);
+        }
+
+        /// <summary>
+        /// The row count of the level's mesh: the fewest expected lanes per instance, counting the best cut of every blend
+        /// triangle into at most that many rows and the geometry of every row, used or collapsed.
+        /// </summary>
+        private static int ChooseRows(float[][] lows, float[][] highs, float[] weights, int gridSize, Level level)
+        {
+            var totals = new double[level.Rows + 1];
+            double weightSum = 0;
+            var curves = new float[lows.Length][];
+            Parallel.For(0, lows.Length, j => curves[j] = BestCosts(lows[j], highs[j], gridSize, level.Rows, level.TargetPixels));
+            for (int j = 0; j < lows.Length; j++)
+            {
+                weightSum += weights[j];
+                for (int k = 1; k <= level.Rows; k++)
+                {
+                    totals[k] += weights[j] * curves[j][k];
+                }
+            }
+
+            int best = 1;
+            double bestCost = double.PositiveInfinity;
+            var line = Diagnostics != null ? new System.Text.StringBuilder() : null;
+            for (int k = 1; k <= level.Rows; k++)
+            {
+                double cost = totals[k] / System.Math.Max(weightSum, 1e-9) + GEOMETRY_LANES_PER_ROW * k;
+                line?.Append($" {k}:{cost:F1}");
+                if (cost < bestCost - 1e-6)
+                {
+                    bestCost = cost;
+                    best = k;
+                }
+            }
+
+            Diagnostics?.Append($"set {level.Set} (up to {level.Rows} rows, {level.TargetPixels:F1} px): lanes per instance{line} -> {best}\n");
+            return best;
         }
 
         /// <summary>Screen height below which the definition draws only impostors: where its last mesh level fades out.</summary>
@@ -471,11 +570,37 @@ namespace Impostors.Editor
 
         }
 
-        /// <summary>Cuts extents into the level's rows with least estimated lanes and writes them.</summary>
-        private static void Cut(float[] lows, float[] highs, int gridSize, Level level, ushort[] texels, int triangle)
+        /// <summary>
+        /// Lanes of the best cut of the extents into at most k rows, for every k up to <paramref name="maxRows"/> (index k;
+        /// all 0 for empty extents).
+        /// </summary>
+        private static float[] BestCosts(float[] lows, float[] highs, int gridSize, int maxRows, float targetPixels)
+        {
+            var best = new float[maxRows + 1];
+            if (!Partition(lows, highs, gridSize, maxRows, targetPixels, out _, out int count, out float[,] cost, out _))
+            {
+                return best;
+            }
+
+            best[0] = float.PositiveInfinity;
+            for (int k = 1; k <= maxRows; k++)
+            {
+                best[k] = Mathf.Min(best[k - 1], k < cost.GetLength(0) ? cost[k, count] : float.PositiveInfinity);
+            }
+
+            return best;
+        }
+
+        /// <summary>
+        /// Least lanes of every cut of the occupied fine rows into k rows (cost[k, j]: the first j fine rows in k rows), and
+        /// where each last row starts. Returns false when no fine row is occupied.
+        /// </summary>
+        private static bool Partition(float[] lows, float[] highs, int gridSize, int maxRows, float targetPixels,
+            out int first, out int count, out float[,] cost, out int[,] from)
         {
             float cell = 2 * CARD_EXTENT / gridSize;
-            int first = 0, last = gridSize - 1;
+            first = 0;
+            int last = gridSize - 1;
             while (first <= last && !(lows[first] <= highs[first]))
             {
                 first++;
@@ -486,17 +611,18 @@ namespace Impostors.Editor
                 last--;
             }
 
-            int baseIndex = (triangle * ImpostorStripLayout.TEXELS + level.Offset) * 4;
-            if (first > last)
+            count = last - first + 1;
+            cost = null;
+            from = null;
+            if (count <= 0)
             {
-                return;
+                return false;
             }
 
-            int count = last - first + 1;
-            int rows = Mathf.Min(level.Rows, count);
-            float pixelsPerUnit = level.TargetPixels * .5f;
-            var cost = new float[rows + 1, count + 1];
-            var from = new int[rows + 1, count + 1];
+            int rows = Mathf.Min(maxRows, count);
+            float pixelsPerUnit = targetPixels * .5f;
+            cost = new float[rows + 1, count + 1];
+            from = new int[rows + 1, count + 1];
             for (int k = 0; k <= rows; k++)
             {
                 for (int j = 0; j <= count; j++)
@@ -530,6 +656,31 @@ namespace Impostors.Editor
                 }
             }
 
+            return true;
+
+            float RowLanes(int fineRows, float low, float high)
+            {
+                if (!(low <= high))
+                {
+                    return 0;
+                }
+
+                float height = fineRows * cell * pixelsPerUnit, width = (high - low) * pixelsPerUnit;
+                return (height + 1) * (width + 1) + OVERSHADE_LANES * width;
+            }
+        }
+
+        /// <summary>Cuts extents into at most the level's rows with least estimated lanes and writes them.</summary>
+        private static void Cut(float[] lows, float[] highs, int gridSize, Level level, ushort[] texels, int triangle)
+        {
+            int baseIndex = (triangle * ImpostorStripLayout.TEXELS + level.Offset) * 4;
+            if (!Partition(lows, highs, gridSize, level.Rows, level.TargetPixels, out int first, out int count,
+                    out float[,] cost, out int[,] from))
+            {
+                return;
+            }
+
+            int rows = cost.GetLength(0) - 1;
             int best = 1;
             for (int k = 2; k <= rows; k++)
             {
@@ -562,17 +713,6 @@ namespace Impostors.Editor
                 }
 
                 end = start;
-            }
-
-            float RowLanes(int fineRows, float low, float high)
-            {
-                if (!(low <= high))
-                {
-                    return 0;
-                }
-
-                float height = fineRows * cell * pixelsPerUnit, width = (high - low) * pixelsPerUnit;
-                return (height + 1) * (width + 1) + OVERSHADE_LANES * width;
             }
         }
 
@@ -650,7 +790,7 @@ namespace Impostors.Editor
         }
 
         private static void Store(ImpostorDefinition definition, ushort[] texels, int triangles, int levelMask,
-            Vector4 screenHeights, Vector4 pixels, Vector4 distances)
+            Vector3Int rowCounts, Vector4 screenHeights, Vector4 pixels, Vector4 distances)
         {
             // A texture already stored with the definition is rewritten in place, so references to it, such as the bake's
             // artifact list, stay valid.
@@ -686,11 +826,13 @@ namespace Impostors.Editor
             definition.StripVersion = ImpostorStripLayout.VERSION;
             definition.StripSourceHash = definition.ContentHash;
             definition.StripLevels = levelMask;
+            definition.StripRowCounts = rowCounts;
             definition.StripScreenHeights = screenHeights;
             Material material = definition.Material;
             material.SetTexture(ImpostorShaderProperties.StripRows, texture);
             material.SetVector(ImpostorShaderProperties.StripPixels, pixels);
             material.SetVector(ImpostorShaderProperties.StripDistances, distances);
+            material.SetVector(ImpostorShaderProperties.StripRowCounts, new Vector4(rowCounts.x, rowCounts.y, rowCounts.z));
             material.SetFloat(ImpostorShaderProperties.StripElevation, Mathf.Sin(LOWEST_ELEVATION_DEGREES * Mathf.Deg2Rad));
             EditorUtility.SetDirty(definition);
             EditorUtility.SetDirty(material);

@@ -226,6 +226,9 @@ namespace Impostors.Data
         public const string STRIP_DISTANCES_NAME = "_StripDistances";
         public static readonly int StripDistances = Shader.PropertyToID(STRIP_DISTANCES_NAME);
 
+        public const string STRIP_ROW_COUNTS_NAME = "_StripRowCounts";
+        public static readonly int StripRowCounts = Shader.PropertyToID(STRIP_ROW_COUNTS_NAME);
+
         public const string STRIP_ELEVATION_NAME = "_StripElevation";
         public static readonly int StripElevation = Shader.PropertyToID(STRIP_ELEVATION_NAME);
 

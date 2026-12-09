@@ -48,7 +48,7 @@ float _SubsurfaceScatteringStrength, _SubsurfaceScatteringRoughness, _Subsurface
 float _ShadowReceiverBias;
 float _ImpostorLiveShadows;
 float _ImpostorStateOffset;
-float4 _StripPixels, _StripDistances;
+float4 _StripPixels, _StripDistances, _StripRowCounts;
 float _StripElevation;
 // Far thinning: x min and y max distance, y 0 when off, z share kept beyond y (ImpostorDefinition.FarThinningDistances).
 float4 _FarThinning;
@@ -348,14 +348,17 @@ float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
 float _ImpostorStripFallback;
 // |P[1][1]| * camera target height, shared by every camera pass of a frame (ImpostorWorldRenderer.DispatchInstanceState).
 float _ImpostorProjectionScale;
-uint ImpostorStripLevel(uint texel){return texel<16u?0u:texel<24u?1u:texel<28u?2u:3u;}
-uint ImpostorStripOffset(uint level){return level==0u?0u:level==1u?16u:level==2u?24u:28u;}
-uint ImpostorStripRowCount(uint level){return level==0u?16u:level==1u?8u:level==2u?4u:1u;}
+uint ImpostorStripLevel(uint texel){return texel<8u?0u:texel<12u?1u:2u;}
+uint ImpostorStripOffset(uint level){return level==0u?0u:level==1u?8u:12u;}
+// Rows of each level's mesh, chosen per definition by the bake (ImpostorStripBaker.ChooseRows).
+uint ImpostorStripRowCount(uint level){return (uint)(_StripRowCounts[level]+.5);}
 // Places a strip proxy corner on its row of the camera-facing card, on the near support plane of ImpostorBillboard. The
 // row's edges were baked (ImpostorStripBaker) to enclose everything the impostor can draw from the instance's blend triangle, for the camera distances and screen sizes its level is drawn at. The vertex
 // shader checks those bounds: a level drawn at coarser mips than it was baked for reads a coarser level's rows, and
 // views nearer than baked, from far below the horizon or from punctual lights draw the bounding quad on the first row.
 // Returns false for rows that are empty or unused here; all four corners of such a row agree, so its triangles collapse.
+// Rows have one winding, clockwise as the viewer sees them. Instances never mirror: both data paths require a positive
+// uniform scale (ImpostorTransformValidation), and Unity flips culling itself for mirrored cameras.
 bool ImpostorStripCorner(float3 marker,float3 originOS,float3 directionOS,uint packedCell,out float3 positionOS){
  float3 center=_CaptureCenter.xyz;positionOS=center;
  bool parallel=dot(directionOS,directionOS)>.5;
@@ -377,8 +380,8 @@ bool ImpostorStripCorner(float3 marker,float3 originOS,float3 directionOS,uint p
  float pixels=_CaptureRadius*scale*(parallel?length(GetObjectToWorldMatrix()[0].xyz):rcp(max(distance,.001)));
  fallback=fallback||(!parallel&&distance<_StripDistances[level]*_CaptureRadius);
  uint row=texel-ImpostorStripOffset(level);
- [unroll]for(uint i=0;i<3u;i++){
-  if(level<3u&&pixels<_StripPixels[level]){level++;texel=row<ImpostorStripRowCount(level)?ImpostorStripOffset(level)+row:IMPOSTOR_STRIP_NONE;}
+ [unroll]for(uint i=0;i<2u;i++){
+  if(level<2u&&pixels<_StripPixels[level]){level++;texel=row<ImpostorStripRowCount(level)?ImpostorStripOffset(level)+row:IMPOSTOR_STRIP_NONE;}
  }
  #endif
  [branch]if(fallback){positionOS=ImpostorBillboard(marker.xy*2-1,originOS,directionOS);return firstRow;}

@@ -45,6 +45,12 @@ namespace Impostors.Data
         /// <summary>Camera strip levels the bake filled, one bit per entry of <see cref="ImpostorStripLayout.ROWS"/>.</summary>
         public int StripLevels;
 
+        /// <summary>
+        /// Rows of each camera strip level's mesh, chosen by the bake for the fewest expected lanes; consecutive levels with
+        /// the same count are drawn as one level with one mesh.
+        /// </summary>
+        public Vector3Int StripRowCounts;
+
         /// <summary>Lowest screen height each camera strip level was baked for.</summary>
         public Vector4 StripScreenHeights;
 
