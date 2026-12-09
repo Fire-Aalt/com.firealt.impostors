@@ -17,6 +17,7 @@ namespace Impostors
         private const int MAXIMUM_SPLITS = 16;
         private const int PLANES_PER_PACKET = 4;
         private const int WORKER_JOB_BATCH = 16;
+        private const int CHUNK_KEY_BATCH = 256;
 
         // Beyond this, depth bins order a chunk's rows closely enough at a fraction of the cost of an exact sort.
         private const float EXACT_ROW_SORT_DISTANCE = 512;
@@ -221,12 +222,16 @@ namespace Impostors
             // Shadow casters and editor selection views have no use for draw order.
             if (camera)
             {
-                chunksReady = new SortChunksFrontToBackJob
+                var keys = new NativeArray<ushort>(job.Chunks.Length, Allocator.TempJob, NativeArrayOptions.UninitializedMemory);
+                chunksReady = new ChunkDistanceKeysJob
                 {
                     Chunks = job.Chunks,
                     ChunkType = entityManager.GetComponentTypeHandle<RenderChunk>(true),
+                    Keys = keys,
                     Origin = job.Origin,
-                }.Schedule(chunksReady);
+                }.Schedule(job.Chunks.Length, CHUNK_KEY_BATCH, chunksReady);
+                chunksReady = new SortChunksFrontToBackJob { Keys = keys, Chunks = job.Chunks }.Schedule(chunksReady);
+                chunksReady = keys.Dispose(chunksReady);
             }
 
             JobHandle cull = ScheduleCullAndEmit(job, JobHandle.CombineDependencies(reset, chunksReady));
@@ -351,7 +356,6 @@ namespace Impostors
                 Target = job.Target,
                 WorkItems = scratch.WorkItems,
                 MainThreadGrowths = scratch.Growths,
-                BandedRanges = job.Context.viewType == BatchCullingViewType.Camera,
                 ViewType = (int)job.Context.viewType,
 #if UNITY_EDITOR
                 // Outline views use Unity's batched selection-mask path. Supplying

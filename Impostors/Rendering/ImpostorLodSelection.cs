@@ -12,8 +12,6 @@ namespace Impostors
         private const int LOCAL_INDEX_MASK = 0x00ffffff;
         private const int FADE_SHIFT = 24;
         public const int DEPTH_BUCKET_COUNT = 8;
-        /// <summary>Camera draw ranges carry their depth bucket as this rendering layer bit plus the bucket index.</summary>
-        public const int DEPTH_BUCKET_LAYER_SHIFT = 24;
 
         public static float CameraFactor(LODParameters parameters, float bias)
         {
@@ -87,23 +85,13 @@ namespace Impostors
 
         /// <summary>
         /// Buckets by the float exponent of the squared distance, so each bucket spans half an octave of distance:
-        /// below 32 m, then 45, 64, 90, 128, 181, 256 m and beyond.
+        /// below 32 m, then 45, 64, 90, 128, 181, 256 m and beyond. Camera draw keys sort by it, so the levels of detail
+        /// interleave near to far; within a bucket, draws follow the chunks' nearest-first order.
         /// </summary>
         public static int DepthBucket(float distanceSquared)
         {
             int exponent = ((math.asint(distanceSquared) >> 23) & 255) - 127;
             return math.clamp(exponent - 9, 0, DEPTH_BUCKET_COUNT - 1);
-        }
-
-        public static uint DepthBucketLayers(int firstBucket, int endBucket)
-        {
-            uint bits = 0;
-            for (int bucket = firstBucket; bucket < endBucket; bucket++)
-            {
-                bits |= 1u << (DEPTH_BUCKET_LAYER_SHIFT + bucket);
-            }
-
-            return bits;
         }
 
         public static void DistanceRange(RenderBounds bounds, float3 origin, out float minimumSquared,

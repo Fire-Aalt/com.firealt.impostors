@@ -65,11 +65,6 @@ namespace Impostors
         [Min(ImpostorSpatialCell.MINIMUM_TILE_SIZE)]
         public float SpatialCellSize = ImpostorSpatialCell.DEFAULT_TILE_SIZE;
 
-        [Tooltip("Splits the impostor depth pass into this many distance bands drawn near to far. Each band skips quads "
-            + "hidden behind the nearer bands, at the cost of one depth copy per band. 1 draws all impostors at once.")]
-        [Range(1, 8)]
-        public int DepthBands = 1;
-
         [Tooltip("Lets Game cameras leave out far instances of the prototypes that set Far Thinning Distances on their "
             + "Impostor Definition. Off draws every instance.")]
         public bool FarThinning = true;
@@ -223,7 +218,7 @@ namespace Impostors
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {
-                _depthPass.Setup(_handoffPass, _composite, DepthBands, OcclusionCulling ? _occlusionShader : null);
+                _depthPass.Setup(_handoffPass, _composite, OcclusionCulling ? _occlusionShader : null);
                 renderer.EnqueuePass(_depthPass);
             }
 

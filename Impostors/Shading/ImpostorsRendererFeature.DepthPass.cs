@@ -217,14 +217,12 @@ namespace Impostors
 
             private PrepassHandoffPass _handoff;
             private Material _copy;
-            private int _bands;
             private ComputeShader _occlusion;
 
-            public void Setup(PrepassHandoffPass handoff, Material copy, int bands, ComputeShader occlusion)
+            public void Setup(PrepassHandoffPass handoff, Material copy, ComputeShader occlusion)
             {
                 _handoff = handoff;
                 _copy = copy;
-                _bands = Mathf.Clamp(bands, 1, ImpostorLodSelection.DEPTH_BUCKET_COUNT);
                 _occlusion = occlusion;
             }
 
@@ -256,7 +254,7 @@ namespace Impostors
                 }
 
                 TextureHandle opaqueDepth = TextureHandle.nullHandle;
-                if (!primed || _bands > 1 || image)
+                if (!primed || image)
                 {
                     TextureDesc copyDescriptor = graph.GetTextureDesc(depth);
                     copyDescriptor.name = OPAQUE_DEPTH_NAME;
@@ -269,33 +267,24 @@ namespace Impostors
                     opaqueDepth = graph.CreateTexture(copyDescriptor);
                 }
 
-                // Impostor draws arrive nearest first, by depth bucket and then by chunk. Material sorting would interleave the
-                // buckets and waste the early depth test, which DXC's conservative depth output keeps enabled.
+                // Impostor draws arrive nearest first, by depth bucket. Material sorting would interleave the buckets and
+                // waste the software early depth test, which only skips quads behind impostors drawn before them.
                 DrawingSettings drawing = RenderingUtils.CreateDrawingSettings(writeNormals ? DepthNormalsTag : DepthTag,
                     rendering, camera, lights, SortingCriteria.None);
                 drawing.perObjectData = PerObjectData.None;
-                // Camera draw ranges carry their depth bucket as a rendering layer, so bands draw near to far. Each band
-                // tests against a fresh copy holding the nearer bands, so hidden impostor layers skip reconstruction too.
-                for (int band = 0; band < _bands; band++)
+                var filtering = new FilteringSettings(RenderQueueRange.opaque);
+                TextureHandle testDepth = opaqueDepth;
+                if (primed && !image)
                 {
-                    int bucketCount = ImpostorLodSelection.DEPTH_BUCKET_COUNT;
-                    uint layers = _bands == 1 ? uint.MaxValue
-                        : ImpostorLodSelection.DepthBucketLayers(band * bucketCount / _bands, (band + 1) * bucketCount / _bands);
-                    var filtering = new FilteringSettings(RenderQueueRange.opaque, -1, layers);
-                    TextureHandle bandDepth = opaqueDepth;
-                    if (primed && band == 0 && !image)
-                    {
-                        bandDepth = resources.cameraDepthTexture;
-                    }
-                    else if (!image || band == 0)
-                    {
-                        // The image keeps every impostor depth written so far, so only its start needs the opaque depth.
-                        AddCopyPass(graph, depth, opaqueDepth, false, image);
-                    }
-
-                    AddDrawPass(graph, new RendererListParams(rendering.cullResults, drawing, filtering), depth,
-                        writeNormals ? normals : TextureHandle.nullHandle, bandDepth, band == _bands - 1, !primed, image);
+                    testDepth = resources.cameraDepthTexture;
                 }
+                else
+                {
+                    AddCopyPass(graph, depth, opaqueDepth, false, image);
+                }
+
+                AddDrawPass(graph, new RendererListParams(rendering.cullResults, drawing, filtering), depth,
+                    writeNormals ? normals : TextureHandle.nullHandle, testDepth, !primed, image);
 
                 if (primed)
                 {
@@ -385,12 +374,11 @@ namespace Impostors
             }
 
             private static void AddDrawPass(RenderGraph graph, RendererListParams parameters, TextureHandle depth,
-                TextureHandle normals, TextureHandle opaqueDepth, bool last, bool depthIsTexture, bool image)
+                TextureHandle normals, TextureHandle opaqueDepth, bool depthIsTexture, bool image)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(DRAW_PASS_NAME, out DrawData draw);
                 draw.Renderers = graph.CreateRendererList(parameters);
                 draw.OpaqueDepth = opaqueDepth;
-                draw.Last = last;
                 draw.Image = image;
                 builder.UseRendererList(draw.Renderers);
                 if (image)
@@ -427,12 +415,9 @@ namespace Impostors
                     cmd.SetKeyword(_depthImageKeyword, pass.Image);
                     cmd.DrawRendererList(pass.Renderers);
                     cmd.SetKeyword(_depthImageKeyword, false);
-                    if (pass.Last)
-                    {
-                        cmd.SetGlobalFloat(OwnsPrepass, 0);
-                        // Forward impostors in URP's opaque pass can now skip what this depth hides.
-                        cmd.SetGlobalFloat(SceneDepthTest, 1);
-                    }
+                    cmd.SetGlobalFloat(OwnsPrepass, 0);
+                    // Forward impostors in URP's opaque pass can now skip what this depth hides.
+                    cmd.SetGlobalFloat(SceneDepthTest, 1);
                 });
             }
 
@@ -463,7 +448,6 @@ namespace Impostors
             {
                 public RendererListHandle Renderers;
                 public TextureHandle OpaqueDepth;
-                public bool Last;
                 public bool Image;
             }
         }

@@ -12,7 +12,6 @@ namespace Impostors
         {
             public const int MASKS_PER_WORK_ITEM = 32;
             private const int MAXIMUM_WORK_PARTITIONS = 128;
-            private const int DEPTH_BUCKETS = 8;
 
             public NativeArray<CullingWorker> Workers;
             public NativeParallelHashMap<DrawBinKey, byte> KeySet;
@@ -39,7 +38,7 @@ namespace Impostors
             public void Prepare(int instances, int levels, bool fades, int splitCount, int planePackets)
             {
                 Growths = 0;
-                long maximumKeys = (long)levels * DEPTH_BUCKETS * (fades ? 3 : 1) * ((1L << splitCount) - 1);
+                long maximumKeys = (long)levels * ImpostorLodSelection.DEPTH_BUCKET_COUNT * (fades ? 3 : 1) * ((1L << splitCount) - 1);
                 int keyCapacity = (int)Math.Max(1, Math.Min(instances * 2L, maximumKeys));
                 PrepareKeys(keyCapacity);
                 Ensure(ref Bins, keyCapacity);

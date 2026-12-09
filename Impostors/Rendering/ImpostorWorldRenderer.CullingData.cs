@@ -30,13 +30,14 @@ namespace Impostors
         private struct DrawBinKey : IEquatable<DrawBinKey>
         {
             private const int BUCKET_SHIFT = 32;
+            private const int BUCKET_MASK = ImpostorLodSelection.DEPTH_BUCKET_COUNT - 1;
             private const int SPLITS_SHIFT = 35;
             private const int FADE_SHIFT = 51;
 
             public ulong Value;
 
             public readonly int Lod => (int)(Value & uint.MaxValue);
-            public readonly int Bucket => (int)((Value >> BUCKET_SHIFT) & 7);
+            public readonly int Bucket => (int)((Value >> BUCKET_SHIFT) & BUCKET_MASK);
             public readonly ushort Splits => (ushort)(Value >> SPLITS_SHIFT);
 
             /// <summary>0 for an opaque draw, 1 for the high-detail and 2 for the low-detail side of a crossfade.</summary>

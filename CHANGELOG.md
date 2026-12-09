@@ -32,13 +32,17 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   from 161 ms to 41 ms, because 1-2 pixel trees drawn as 84-triangle hulls were bound by triangle setup.
 - **Impostors Renderer Feature › Buffer MSAA** replaces the MSAA toggle with Off, 2×, 4× (default) and 8×, clamped to
   what the device supports. Assets saved with the toggle off migrate to Off.
-- Experimental **Depth Bands**: the impostor depth pass draws half-octave distance buckets near to far, each skipping
-  quads hidden behind the nearer ones. Off (1) by default; each band adds one depth copy.
 - Experimental **Occlusion Culling**: culls instances hidden behind a coarse farthest-depth map of the Game camera,
   read back asynchronously. Off by default; trees revealed by fast camera motion can appear one to three frames late.
 
 ### Changed
 
+- Camera views order their chunks nearest first with parallel distance keys and a radix sort instead of a
+  single-threaded comparison sort. The order is the same, which the depth pass needs: Unity does not sort opaque draws
+  by distance, and unsorted chunks cost 0.3-1.1 ms of GPU time. With 11,653 chunks for 1M trees, the sort fell from
+  2.6 to 0.4-0.5 ms, and the main thread's wait for culling from 2.2-2.9 to 0.1-0.9 ms. Frame interval in the valley
+  benchmark: looking at the sky 10.8 to 9.5 ms, close view 12.1 to 11.1 ms, rim 11.7 to 10.9 ms.
+- Camera views emit one draw range again, since nothing filters them by depth bucket anymore.
 - **Impostor material › Single view at lowest detail**, off by default. Trees below *Lowest detail below (px)* read
   only their heaviest view, which skips the other two views' fetches: 0.26-0.39 ms less camera time in the pit,
   close and rim valley views at render scale 0.6. They switch views instead of blending as the camera moves. The
@@ -47,7 +51,7 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   depth pass keeps its opaque depth copy as an `R32_UInt` read-write image (`_IMPOSTOR_DEPTH_IMAGE`). Every impostor
   fragment that survives the alpha clip writes its depth to it with an atomic, and later quads test against it before
   they reconstruct. The image is unchanged. Pit view at render scale 0.6: impostor depth 14.6 to 12.8 ms, camera
-  -1.9 ms. Close and rim views are unchanged to +0.2 ms. XR keeps the plain copy. Depth Bands now copy only once.
+  -1.9 ms. Close and rim views are unchanged to +0.2 ms. XR keeps the plain copy.
 - Re-baking strips alone rewrites the definition's strip texture in place, so the bake's artifact list keeps
   pointing at it.
 - Hull proxies are removed, with **Impostors Renderer Feature › Hull Detail**, **Reduced Hull Below**, **Quad Below**
