@@ -11,11 +11,11 @@ namespace Impostors
 {
     public sealed partial class ImpostorsRendererFeature
     {
+        private static readonly int FarThinningId = Shader.PropertyToID("_ImpostorFarThinning");
         private static readonly int OwnsPrepass = Shader.PropertyToID("_ImpostorOwnsPrepass");
         private static readonly int AlphaToMaskAvailable = Shader.PropertyToID("_AlphaToMaskAvailable");
         private static readonly int SceneDepthTest = Shader.PropertyToID("_ImpostorSceneDepthTest");
         private static readonly int DepthPrimed = Shader.PropertyToID("_ImpostorDepthPrimed");
-        private static readonly int Thinning = Shader.PropertyToID("_ImpostorThinning");
 
         private static System.Func<ScriptableRenderer, bool> _useDepthPriming;
         private static bool _useDepthPrimingResolved;
@@ -108,8 +108,7 @@ namespace Impostors
             private bool _ownDepth;
             private bool _offscreen;
             private int _stencilBit;
-            private float _thinningDistance;
-            private float _thinningHeightScale;
+            private bool _farThinning;
 
             public PrepassOwnership Owned { get; private set; }
 
@@ -119,11 +118,9 @@ namespace Impostors
             /// <summary>Whether the offscreen buffer is composited through the primed stencil mask.</summary>
             public bool PrimedComposite { get; private set; }
 
-            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, float thinningDistance,
-                float thinningHeightScale)
+            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, bool farThinning)
             {
-                _thinningDistance = Mathf.Max(0, thinningDistance);
-                _thinningHeightScale = Mathf.Max(0, thinningHeightScale);
+                _farThinning = farThinning;
                 _ownDepth = ownDepth;
                 _offscreen = offscreen;
                 _stencilBit = stencilBit;
@@ -164,8 +161,7 @@ namespace Impostors
                 data.Primed = primed ? 1 : 0;
                 data.AlphaToMask = frameData.Get<UniversalCameraData>().cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0;
                 // Game cameras only: the Scene View and previews always show every tree.
-                data.Thinning = frameData.Get<UniversalCameraData>().cameraType == CameraType.Game ? _thinningDistance : 0;
-                data.ThinningHeightScale = _thinningHeightScale;
+                data.FarThinning = _farThinning && frameData.Get<UniversalCameraData>().cameraType == CameraType.Game ? 1 : 0;
                 builder.AllowGlobalStateModification(true);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (HandoffData pass, UnsafeGraphContext context) =>
@@ -175,7 +171,7 @@ namespace Impostors
                     // URP sets this only in its draw-objects passes, so prepasses inherit whatever another camera or pass
                     // left. Alpha-clipped prepass draws must clip exactly like the opaque pass, which primed depth requires.
                     context.cmd.SetGlobalFloat(AlphaToMaskAvailable, pass.AlphaToMask);
-                    context.cmd.SetGlobalVector(Thinning, new Vector4(pass.Thinning, pass.ThinningHeightScale, 0, 0));
+                    context.cmd.SetGlobalFloat(FarThinningId, pass.FarThinning);
                 });
             }
 
@@ -184,8 +180,7 @@ namespace Impostors
                 public float Owned;
                 public float Primed;
                 public float AlphaToMask;
-                public float Thinning;
-                public float ThinningHeightScale;
+                public float FarThinning;
             }
         }
 
@@ -502,7 +497,7 @@ namespace Impostors
                 {
                     context.cmd.SetGlobalFloat(SceneDepthTest, 0);
                     context.cmd.SetGlobalFloat(DepthPrimed, 0);
-                    context.cmd.SetGlobalVector(Thinning, Vector4.zero);
+                    context.cmd.SetGlobalFloat(FarThinningId, 0);
                     DisableInstanceState(CommandBufferHelpers.GetNativeCommandBuffer(context.cmd));
                 });
             }

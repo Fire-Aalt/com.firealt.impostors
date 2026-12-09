@@ -56,7 +56,7 @@ namespace Impostors.Editor
         // cutoff to the nearer of 0 and 1 (ImpostorSharpenCoverage).
         private static float SharpenedThreshold(float cutoff) => cutoff - .5f * Mathf.Min(cutoff, 1 - cutoff) - .001f;
 
-        // Passes that clip at the cutoff (ImpostorStripLayout.CLIP_OFFSET).
+        // Shadow casters clip at the cutoff.
         private static float ClipThreshold(float cutoff) => cutoff - .001f;
 
         /// <summary>Set to collect per-triangle diagnostics during the next bake.</summary>
@@ -187,9 +187,6 @@ namespace Impostors.Editor
                         * diameterPerScreen,
                     Threshold = sharpened,
                 };
-                levels.Add(level);
-                level.Offset += ImpostorStripLayout.CLIP_OFFSET;
-                level.Threshold = clip;
                 levels.Add(level);
             }
 

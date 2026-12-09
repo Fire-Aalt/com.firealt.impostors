@@ -59,6 +59,8 @@ namespace Impostors
             /// dithered halves would each cost a full caster draw, for a shadow that differs only inside the fade band.
             /// </summary>
             public bool SingleFadeRepresentation;
+            /// <summary>Game camera views: drops chunks wholly past a far thinning maximum that keeps no share.</summary>
+            public bool FarThinning;
             [ReadOnly] public NativeArray<float> OcclusionDepth;
             public float4x4 OcclusionViewProjection;
             public int2 OcclusionSize;
@@ -99,6 +101,17 @@ namespace Impostors
                     return;
                 }
 
+                ImpostorPrototypeData prototype = ecsChunk.GetSharedComponent(PrototypeType).Data.Value;
+                // Chunk-level only: the vertex shader leaves out single instances (ImpostorThinnedOut), so the fast whole-chunk
+                // path stays intact and the CPU only drops chunks that lie wholly past the farthest vanishing distance, when
+                // no share remains there.
+                if (FarThinning && prototype.FarThinning.y > 0 && prototype.FarThinning.z <= 0
+                    && NearestDistanceSquared(chunk.ReferenceBounds) >= prototype.FarThinning.y * prototype.FarThinning.y)
+                {
+                    worker.RejectedChunks++;
+                    return;
+                }
+
                 bool fullyInside = possible == inside && shadowRange > 0;
                 if (fullyInside)
                 {
@@ -111,7 +124,6 @@ namespace Impostors
 
                 // Depth order only needs a chunk-level key, so a chunk never splits across bands.
                 int bucket = UseDepthBuckets ? ImpostorLodSelection.DepthBucket(math.distancesq(chunk.Bounds.Center, Origin)) : 0;
-                ImpostorPrototypeData prototype = ecsChunk.GetSharedComponent(PrototypeType).Data.Value;
                 SelectChunkLodRange(chunk, prototype, out LodSelection near, out LodSelection far);
                 bool uniformLod = near.Level == far.Level && !near.Crossfading && !far.Crossfading;
                 bool fullChunk = uniformLod && fullyInside && !Occlusion;
@@ -285,6 +297,11 @@ namespace Impostors
                     var mask = new DrawMask { Visible = routes[route].Mask, ChunkIndex = rows.ChunkIndex };
                     Emit(ref worker, routes[route].Key, mask, partitionIndex);
                 }
+            }
+
+            private float NearestDistanceSquared(RenderBounds bounds)
+            {
+                return math.lengthsq(math.max(math.abs(bounds.Center - Origin) - bounds.Extents, 0));
             }
 
             private LodSelection SelectRowLod(in ChunkRows rows, int bit)

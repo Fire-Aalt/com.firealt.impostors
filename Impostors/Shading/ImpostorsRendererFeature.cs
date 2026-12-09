@@ -76,19 +76,9 @@ namespace Impostors
             + "Rejection, a depth-normals prepass and a Render Scale of at least 0.5.")]
         public bool VisibilityKeys = true;
 
-        [Tooltip("Distance in meters beyond which camera passes leave out a stable random share of impostors, keeping "
-            + "distance / d of them at distance d. Dense far forests overlap so deeply that most of their impostor cost "
-            + "is spent on fragments that end up hidden or empty; thinning keeps the canopy closed at a fraction of the "
-            + "cost. Thinned trees appear and disappear without a fade as the camera moves, so keep it where trees "
-            + "are only a few pixels tall. Shadows are unaffected. 0 disables it.")]
-        [Min(0)]
-        public float FarThinningDistance;
-
-        [Tooltip("Thinning starts no closer than this many times the camera's height above a tree. A ray that grazes the "
-            + "canopy crosses dozens of trees, so leaving some out keeps it closed; seen from above, the canopy is only a "
-            + "few trees deep and thinning would open holes. 0 thins by distance alone.")]
-        [Min(0)]
-        public float FarThinningHeightScale = 10;
+        [Tooltip("Lets Game cameras leave out far instances of the prototypes that set Far Thinning Distances on their "
+            + "Impostor Definition. Off draws every instance.")]
+        public bool FarThinning = true;
 
         [Tooltip("Experimental. Culls instances hidden behind the previous frames' depth of the Game camera. Saves every "
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
@@ -175,6 +165,7 @@ namespace Impostors
             bool owned = UsesOwnedDepth(cameraData) && PrepassOwners.TryGetValue(cameraData.camera, out bool previous)
                 && previous;
             ImpostorWorldRenderer.SetUrpPrepassDraws(!owned);
+            ImpostorWorldRenderer.SetFarThinning(FarThinning && cameraData.cameraType == CameraType.Game);
         }
 
         /// <summary>Records whether this feature drew impostor depth for a camera, for the camera's next culling.</summary>
@@ -252,7 +243,7 @@ namespace Impostors
             }
 
             int stencilBit = 1 << Mathf.Clamp(PrimedStencilBit, 0, 3);
-            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinningDistance, FarThinningHeightScale);
+            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinning);
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {
@@ -356,6 +347,7 @@ namespace Impostors
             ImpostorWorldRenderer.SetOffscreenShading(false);
             ImpostorWorldRenderer.SetPrimedStencilBit(0);
             ImpostorWorldRenderer.SetUrpPrepassDraws(true);
+            ImpostorWorldRenderer.SetFarThinning(false);
             PrepassOwners.Clear();
             ImpostorWorldRenderer.ReleaseInstanceState();
             CoreUtils.Destroy(_composite);

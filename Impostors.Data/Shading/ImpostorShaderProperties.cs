@@ -234,6 +234,8 @@ namespace Impostors.Data
 
         public const string STRIP_PROXY_NAME = "_StripProxy";
         public static readonly int StripProxy = Shader.PropertyToID(STRIP_PROXY_NAME);
+        public const string FAR_THINNING_NAME = "_FarThinning";
+        public static readonly int FarThinning = Shader.PropertyToID(FAR_THINNING_NAME);
 
         public const string HAS_FRAME_RECTANGLES_NAME = "_HasFrameRectangles";
         public static readonly int HasFrameRectangles = Shader.PropertyToID(HAS_FRAME_RECTANGLES_NAME);

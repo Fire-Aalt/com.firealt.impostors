@@ -11,21 +11,18 @@ namespace Impostors.Data
     /// Camera levels have 16, 8, 4 and 1 rows; each is baked for the screen sizes and camera distances it is drawn at.
     /// Shadow casters read the 4 and 1 row shadow sets, baked for parallel rays at any shadow map resolution.
     ///
-    /// The camera levels come twice. The first set encloses everything colour passes on MSAA targets can draw, which keep
-    /// sharpened coverage down to half way from the cutoff to 0 (ImpostorSharpenCoverage). Passes that clip at the cutoff
-    /// (depth, depth normals, single-sample colour) read the tighter set <see cref="CLIP_OFFSET"/> texels further right;
-    /// shadow sets are baked at the cutoff too.
+    /// Camera levels enclose everything passes on MSAA targets can draw, which keep sharpened coverage down to half way
+    /// from the cutoff to 0 (ImpostorSharpenCoverage); every camera pass reads them, since rows baked at the cutoff left
+    /// see-through gaps in the alpha-to-mask depth pass. Shadow sets are baked at the cutoff, which single-sample shadow
+    /// maps clip at.
     /// </remarks>
     public static class ImpostorStripLayout
     {
-        public const int VERSION = 2;
+        public const int VERSION = 3;
         public const int CAMERA_LEVELS = 4;
-        public const int TEXELS = 63;
+        public const int TEXELS = 34;
         public const int SHADOW_FOUR = 29;
         public const int SHADOW_ONE = 33;
-
-        /// <summary>The camera levels baked at the cutoff start this many texels right of their sharpened set.</summary>
-        public const int CLIP_OFFSET = 34;
 
         /// <summary>Strip proxy vertices carry this object-space z plus their row texel, and their corner in x and y.</summary>
         public const float MARKER = 131072;

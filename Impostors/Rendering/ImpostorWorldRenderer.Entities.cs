@@ -270,12 +270,53 @@ namespace Impostors
                 Size = size,
                 FirstLod = firstLod,
                 LodCount = lodCount,
+                FarThinning = FarThinningOf(definition),
             };
 #if UNITY_EDITOR
             // Diagnostic only. Long prefab names must not prevent registration.
             data.SourcePrefabName.CopyFromTruncated(definition.SourcePrefab ? definition.SourcePrefab.name : definition.name);
 #endif
             return data;
+        }
+
+        private static float3 FarThinningOf(ImpostorDefinition definition)
+        {
+            if (!definition.HasFarThinning)
+            {
+                return float3.zero;
+            }
+
+            float maximum = definition.FarThinningDistances.y;
+            return new float3(Mathf.Clamp(definition.FarThinningDistances.x, 0, maximum), maximum,
+                Mathf.Clamp01(definition.FarThinningRemaining));
+        }
+
+        /// <summary>Copies edited far thinning distances into the prototype blobs read by culling.</summary>
+        private void RefreshFarThinning()
+        {
+            bool fenced = false;
+            for (int p = 0; p < _definitions.Count; p++)
+            {
+                if (!_definitions[p] || !_prototypeBlobs[p].IsCreated)
+                {
+                    continue;
+                }
+
+                float3 thinning = FarThinningOf(_definitions[p]);
+                if (math.all(_prototypeBlobs[p].Value.FarThinning == thinning))
+                {
+                    continue;
+                }
+
+                if (!fenced)
+                {
+                    // Culling jobs read these blobs.
+                    CompleteOutstandingViews();
+                    fenced = true;
+                }
+
+                _prototypeBlobs[p].Value.FarThinning = thinning;
+            }
         }
 
         private static void RequireChunkCapacity(ArchetypeChunk chunk)

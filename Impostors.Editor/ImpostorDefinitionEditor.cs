@@ -23,6 +23,9 @@ namespace Impostors.Editor
         private const string CULLED_RANGE_LABEL = "Prefab Culled range";
         private const string CULLED_RANGE_VALUE = "Impostor (no size-based culling)";
         private const string IMPOSTOR_LEVEL_NAME = "Impostor";
+        private const string FAR_THINNING_MINIMUM_LABEL = "Far thinning min distance";
+        private const string FAR_THINNING_MAXIMUM_LABEL = "Far thinning max distance";
+        private const string FAR_THINNING_REMAINING_LABEL = "Far thinning remaining";
 
         private bool _bakedData;
         private Camera _previewCamera;
@@ -41,6 +44,7 @@ namespace Impostors.Editor
             serializedObject.Update();
             EditorGUI.BeginChangeCheck();
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(ImpostorDefinition.Cutoff)));
+            DrawFarThinning();
             bool lightingChanged = EditorGUI.EndChangeCheck();
             serializedObject.ApplyModifiedProperties();
             if (lightingChanged)
@@ -90,6 +94,23 @@ namespace Impostors.Editor
 
                 EditorGUILayout.LabelField(CULLED_RANGE_LABEL, CULLED_RANGE_VALUE);
             }
+        }
+
+        private void DrawFarThinning()
+        {
+            SerializedProperty distances = serializedObject.FindProperty(nameof(ImpostorDefinition.FarThinningDistances));
+            Vector2 value = distances.vector2Value;
+            EditorGUI.BeginChangeCheck();
+            float minimum = EditorGUILayout.FloatField(new GUIContent(FAR_THINNING_MINIMUM_LABEL, distances.tooltip), value.x);
+            float maximum = EditorGUILayout.FloatField(new GUIContent(FAR_THINNING_MAXIMUM_LABEL, distances.tooltip), value.y);
+            if (EditorGUI.EndChangeCheck())
+            {
+                maximum = Mathf.Max(0, maximum);
+                distances.vector2Value = new Vector2(Mathf.Clamp(minimum, 0, maximum), maximum);
+            }
+
+            EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(ImpostorDefinition.FarThinningRemaining)),
+                new GUIContent(FAR_THINNING_REMAINING_LABEL));
         }
 
         private static void Reload(ImpostorDefinition definition)

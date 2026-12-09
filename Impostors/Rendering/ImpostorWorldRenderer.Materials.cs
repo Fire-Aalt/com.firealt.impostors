@@ -32,6 +32,7 @@ namespace Impostors
                 return false;
             }
 
+            RefreshFarThinning();
             bool changed = false;
             foreach (MaterialBinding binding in _materialBindings)
             {
@@ -143,6 +144,7 @@ namespace Impostors
 
             /// <summary>Draws strip proxies (ImpostorStripLayout).</summary>
             public bool StripProxy;
+            public Vector3 FarThinning;
 
             /// <summary>Copies the source material when it changed since the last copy. Returns whether it did.</summary>
             public bool Refresh()
@@ -154,7 +156,10 @@ namespace Impostors
 
                 int checksum = Source.ComputeCRC();
                 float cutoff = Definition ? Definition.Cutoff : 0;
-                if (checksum == Checksum && cutoff == Cutoff && Target.shader == Source.shader)
+                Vector3 thinning = Definition
+                    ? new Vector3(Definition.FarThinningDistances.x, Definition.FarThinningDistances.y, Definition.FarThinningRemaining)
+                    : Vector3.zero;
+                if (checksum == Checksum && cutoff == Cutoff && thinning == FarThinning && Target.shader == Source.shader)
                 {
                     return false;
                 }
@@ -172,6 +177,7 @@ namespace Impostors
 
                 Checksum = checksum;
                 Cutoff = cutoff;
+                FarThinning = thinning;
                 return true;
             }
 

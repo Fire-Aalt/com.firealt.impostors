@@ -315,6 +315,8 @@ namespace Impostors
         {
             ImpostorMaterialControls.ApplyKeywords(material);
             material.SetFloat(ImpostorShaderProperties.Cutoff, definition.Cutoff);
+            Unity.Mathematics.float3 thinning = FarThinningOf(definition);
+            material.SetVector(ImpostorShaderProperties.FarThinning, new Vector4(thinning.x, thinning.y, thinning.z));
             if (definition.HasValidSelfShadowVolume)
             {
                 definition.SelfShadowLayout.Configure(material);

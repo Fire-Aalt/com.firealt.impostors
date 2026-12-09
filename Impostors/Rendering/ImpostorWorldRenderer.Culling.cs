@@ -328,6 +328,8 @@ namespace Impostors
                 SplitCount = job.SplitCount,
                 SplitSpheres = ImpostorShadowSplitCuller.Create(context),
                 SingleFadeRepresentation = context.viewType == BatchCullingViewType.Light,
+                FarThinning = _farThinning && context.viewType == BatchCullingViewType.Camera && validCamera
+                    && !context.lodParameters.isOrthographic,
 #if UNITY_EDITOR
                 EntityType = entityManager.GetEntityTypeHandle(),
                 Picking = job.Picking,

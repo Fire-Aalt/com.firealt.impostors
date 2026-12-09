@@ -50,6 +50,7 @@ Shader "Impostors/Hemi Octahedral" {
  [HideInInspector] _StripDistances("Strip level minimum distances",Vector)=(0,0,0,0)
  [HideInInspector] _StripElevation("Strip lowest view elevation sine",Float)=-1
  [HideInInspector] _StripProxy("Drawn as strip proxies",Float)=0
+ [HideInInspector] _FarThinning("Far thinning distances",Vector)=(0,0,0,0)
  [HideInInspector] _BoundsMin("Bounds min",Vector)=(0,0,0,0)
  [HideInInspector] _BoundsMax("Bounds max",Vector)=(0,0,0,0)
  _BaseArray("Base colour",2DArray)=""{} _SurfaceArray("Surface",2DArray)=""{} _DepthArray("Depth",2DArray)=""{}

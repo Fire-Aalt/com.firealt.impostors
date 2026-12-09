@@ -1,11 +1,14 @@
 using System.Collections.Generic;
 using System.Linq;
 using Impostors.Data;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 
 namespace Impostors
 {
     /// <summary>Builds the convex hulls that bound an impostor's reconstructed surface: the drawn proxy and the baked 14-DOP.</summary>
+    // The shared strip meshes survive entering Play Mode; destroyed ones are rebuilt on their next use.
+    [NoAutoStaticsCleanup]
     public static class ImpostorProxy
     {
         private const int DIRECTION_COUNT = 14;
@@ -25,6 +28,7 @@ namespace Impostors
         /// </summary>
         public const float BILLBOARD_MARKER = 65536;
         private const string STRIPS_NAME = "Impostor strips";
+        private static readonly Mesh[] SharedStripMeshes = new Mesh[ImpostorStripLayout.CAMERA_LEVELS];
         private static readonly float[] HULL_LOW = { -30, 12 };
         private static readonly float[] HULL_MEDIUM = { -30, 10, 25 };
         private static readonly float[] HULL_HIGH = { -60, -30, 0, 6, 12, 20, 32, 50, 70 };
@@ -149,6 +153,36 @@ namespace Impostors
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one);
             return mesh;
         }
+
+        /// <summary>
+        /// The strip proxy of a camera level, shared by every prototype and renderer: rows are read from each definition's
+        /// <see cref="ImpostorDefinition.StripRows"/> in the vertex shader, so the mesh only numbers them. Owned here; never
+        /// destroy it. After a domain reload the meshes built before it are found again instead of rebuilt.
+        /// </summary>
+        public static Mesh SharedStrips(int level)
+        {
+            Mesh mesh = SharedStripMeshes[level];
+            if (mesh)
+            {
+                return mesh;
+            }
+
+            string name = StripsName(level);
+            foreach (Mesh existing in Resources.FindObjectsOfTypeAll<Mesh>())
+            {
+                if (existing.name == name && existing.hideFlags == HideFlags.HideAndDontSave)
+                {
+                    return SharedStripMeshes[level] = existing;
+                }
+            }
+
+            mesh = BuildStrips(level);
+            mesh.name = name;
+            mesh.hideFlags = HideFlags.HideAndDontSave;
+            return SharedStripMeshes[level] = mesh;
+        }
+
+        private static string StripsName(int level) => STRIPS_NAME + " " + ImpostorStripLayout.ROWS[level];
 
         /// <summary>
         /// Builds the strip proxy of a camera level (<see cref="ImpostorStripLayout"/>): one quad per row, four vertices each,

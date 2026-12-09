@@ -55,6 +55,21 @@ namespace Impostors.Data
         [Range(0, 1)]
         public float Cutoff = .5f;
 
+        [Tooltip("Game cameras leave out instances between these distances in meters: each instance disappears at its own "
+            + "stable random distance in the range, so the share kept falls from all at the minimum to Far Thinning "
+            + "Remaining at the maximum. Saves the cost of far trees hidden in a dense canopy. Thinned trees pop without "
+            + "a fade; shadows keep every tree. A maximum of 0 turns it off. Needs Far Thinning on the Impostors renderer "
+            + "feature.")]
+        public Vector2 FarThinningDistances;
+
+        [Tooltip("Share of instances kept at and beyond the far thinning maximum distance. At 0 every instance is gone past "
+            + "the maximum, and culling drops whole chunks there without drawing them.")]
+        [Range(0, 1)]
+        public float FarThinningRemaining;
+
+        /// <summary>Whether <see cref="FarThinningDistances"/> thins this prototype at all.</summary>
+        public bool HasFarThinning => FarThinningDistances.y > 0;
+
         public bool HasValidSelfShadowVolume => SelfShadowVolume && SelfShadowSourceHash == ContentHash
             && SelfShadowLayout.IsValid(SelfShadowVolume, Frames);
 

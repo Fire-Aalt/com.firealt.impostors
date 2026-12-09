@@ -52,6 +52,8 @@ float4 _StripPixels, _StripDistances;
 float _StripElevation;
 // 1 on materials that draw strip proxies (ImpostorWorldRenderer.RegisterStripLevels).
 float _StripProxy;
+// Far thinning: x min and y max distance, y 0 when off, z share kept beyond y (ImpostorDefinition.FarThinningDistances).
+float4 _FarThinning;
 CBUFFER_END
 bool ImpostorCastsLiveShadows() { return _ImpostorLiveShadows > .5; }
 TEXTURE2D(_FrameRectangles);SAMPLER(sampler_FrameRectangles);
@@ -382,12 +384,6 @@ float3 ImpostorBillboard(float2 corner,float3 originOS,float3 directionOS){
 #define IMPOSTOR_STRIP_MARKER 131072.0
 #define IMPOSTOR_STRIP_SHADOW_STRIDE 64u
 #define IMPOSTOR_STRIP_NONE 0xffffu
-// Camera rows baked at the cutoff, for passes that clip there (ImpostorStripLayout.CLIP_OFFSET).
-#if !defined(IMPOSTOR_COVERAGE_MASK) && !defined(IMPOSTOR_SHADOW)
-#define IMPOSTOR_STRIP_PASS_OFFSET 34u
-#else
-#define IMPOSTOR_STRIP_PASS_OFFSET 0u
-#endif
 // Validation: strips draw their bounding quad instead (ImpostorWorldRenderer.StripFallback).
 float _ImpostorStripFallback;
 // |P[1][1]| * camera target height, shared by every camera pass of a frame (ImpostorWorldRenderer.DispatchInstanceState).
@@ -431,7 +427,7 @@ bool ImpostorStripCorner(float3 marker,float3 originOS,float3 directionOS,uint p
  bool upperHalf=(packedCell&16384u)!=0u;
  uint blendTriangle=(cellY*cells+cellX)*2u+(upperHalf?1u:0u);
  if(toward.y<0)blendTriangle+=cells*cells*2u;
- float4 bounds=LOAD_TEXTURE2D(_StripRows,uint2(texel+IMPOSTOR_STRIP_PASS_OFFSET,blendTriangle));
+ float4 bounds=LOAD_TEXTURE2D(_StripRows,uint2(texel,blendTriangle));
  if(!(bounds.x<=bounds.y))return false;
  // The card's up axis is the projected FrameBasis up of the triangle's centroid view (ImpostorStripBaker.ReferenceUp).
  float2 middle=float2(cellX,cellY)+(upperHalf?float2(1,2):float2(2,1))/3;
@@ -448,24 +444,22 @@ bool ImpostorStripCorner(float3 marker,float3 originOS,float3 directionOS,uint p
 }
 #if !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS)
 #define IMPOSTOR_THINNING
-// x: distance at which far trees start thinning out, 0 when off. y: the start moves out to at least y times the camera's
-// height above the tree. Set by the renderer feature around camera passes.
-float4 _ImpostorThinning;
-// Stochastic simplification of aggregate detail (Cook, Halstead, Planck and Ryu 2007): beyond the distance, a stable
-// random subset of trees is left out, keeping a share of distance/d at distance d. Far forests are layered so deeply
-// that every pixel ray crosses the empty corners of dozens of tiny proxies, and each such fragment pays for a full
-// reconstruction before its alpha test fails. Thinning the layers removes most of that work while the canopy stays
-// closed. That holds only where rays graze the canopy: the number of trees a ray crosses grows with 1/sin(elevation)
-// = d/h, so the start scales with the camera height h and views from above, a few trees deep, keep every tree.
+// 1 while a Game camera with Far Thinning draws (ImpostorsRendererFeature), 0 otherwise.
+float _ImpostorFarThinning;
+// A stable random share z of instances is always kept; each other instance vanishes at its own stable distance between
+// the prototype's far thinning min and max, so the share kept falls linearly from all to z. Far forests are layered so deeply that most far fragments reconstruct a tree only to
+// be hidden. With z at 0 culling drops whole chunks past the max; this test leaves out single instances without CPU work.
 // Shadow casters are never thinned.
 bool ImpostorThinnedOut(){
- [branch]if(_ImpostorThinning.x<=0)return false;
+ [branch]if(_ImpostorFarThinning<.5||_FarThinning.y<=0)return false;
  float4x4 m=GetObjectToWorldMatrix();float3 origin=float3(m[0][3],m[1][3],m[2][3]);
- float start=max(_ImpostorThinning.x,_ImpostorThinning.y*abs(_WorldSpaceCameraPos.y-origin.y));
- float keep=start/max(distance(origin,_WorldSpaceCameraPos),1e-3);
  uint hash=asuint(origin.x)*2654435761u^asuint(origin.z)*2246822519u^asuint(origin.y)*3266489917u;
  hash^=hash>>15;hash*=2246822519u;hash^=hash>>13;
- return (hash&0xffffu)*(1.0/65536)>=keep;
+ float u=(hash&0xffffu)*(1.0/65536);
+ [branch]if(u<_FarThinning.z)return false;
+ float vanish=lerp(_FarThinning.x,_FarThinning.y,(u-_FarThinning.z)/(1-_FarThinning.z));
+ float3 offset=origin-_WorldSpaceCameraPos;
+ return dot(offset,offset)>vanish*vanish;
 }
 #endif
 Varyings Vert(Attributes v){

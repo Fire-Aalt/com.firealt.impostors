@@ -28,13 +28,14 @@ namespace Impostors
         private const float DISABLED_TRANSITION = 1e-9f;
         private const string REDUCED_PROXY_SUFFIX = RUNTIME_PROXY_SUFFIX + " reduced";
         private const string QUAD_PROXY_SUFFIX = RUNTIME_PROXY_SUFFIX + " quad";
-        private const string STRIP_PROXY_SUFFIX = RUNTIME_PROXY_SUFFIX + " strips ";
         private static readonly int StripFallbackId = Shader.PropertyToID("_ImpostorStripFallback");
 
         private static ImpostorHullDetail _hullDetail = ImpostorHullDetail.Medium;
         private static float _reducedHullScreenHeight = DEFAULT_REDUCED_HULL_SCREEN_HEIGHT;
         private static float _quadScreenHeight = DEFAULT_QUAD_SCREEN_HEIGHT;
         private static bool _urpPrepassDraws = true;
+        // Set by the renderer feature for the camera about to cull; cleared when any camera begins rendering.
+        private static bool _farThinning;
         private static bool _stripProxies = true;
         private static bool _stripFallback;
         private static bool _proxiesDirty;
@@ -116,6 +117,9 @@ namespace Impostors
         /// Whether impostors draw in URP's own depth prepasses. The renderer feature turns them off for a camera whose
         /// impostor depth it draws itself: inside URP's prepass every impostor vertex was transformed only to be discarded.
         /// </summary>
+        /// <summary>Whether the next camera culling applies each prototype's far thinning distances.</summary>
+        internal static void SetFarThinning(bool enabled) => _farThinning = enabled;
+
         internal static void SetUrpPrepassDraws(bool enabled)
         {
             if (_urpPrepassDraws == enabled)
@@ -201,7 +205,11 @@ namespace Impostors
         }
 
         // A camera whose renderer has no Impostors Renderer Feature must find impostors in URP's prepass again.
-        private static void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera) => SetUrpPrepassDraws(true);
+        private static void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
+        {
+            SetUrpPrepassDraws(true);
+            _farThinning = false;
+        }
 
         private void ApplyProxyTransitions()
         {
@@ -298,10 +306,7 @@ namespace Impostors
                     continue;
                 }
 
-                Mesh strips = ImpostorProxy.BuildStrips(level);
-                strips.name = definition.name + STRIP_PROXY_SUFFIX + ImpostorStripLayout.ROWS[level];
-                strips.hideFlags = HideFlags.HideAndDontSave;
-                _meshes.Add(strips);
+                Mesh strips = ImpostorProxy.SharedStrips(level);
                 lods.Add(new RenderLod
                 {
                     Batch = batch,
