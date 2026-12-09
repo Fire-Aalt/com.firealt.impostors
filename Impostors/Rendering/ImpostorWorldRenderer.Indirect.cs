@@ -186,14 +186,11 @@ namespace Impostors
             Expect(_expectedVisible, slot, target.VisibleCount);
             Expect(_expectedCommands, slot, target.CommandCount);
             Expect(_expectedOperations, slot, view.Scratch.WorkItems.Length);
-            int retainedFrames = SparseUploader.NumFramesInFlight + 2;
-            int retained = (_expectedVisible[slot] + _expectedVisible[slot] / 4) * sizeof(int) * retainedFrames;
+            // Upload buffers return to the pool when committed, so the pool only needs one pass's worth with headroom.
+            int retained = (_expectedVisible[slot] + _expectedVisible[slot] / 4) * sizeof(int) * 2;
             buffers.VisibleUploader.PruneUploadBufferPoolOnFrameCleanup(retained);
-
-            // A frame with many culling passes keeps every pass's upload buffers until its fence passes, so trim the
-            // argument pool back too.
             int retainedArguments = math.max(MINIMUM_ARGUMENT_CAPACITY, _expectedCommands[slot] * 2)
-                * GraphicsBuffer.IndirectDrawIndexedArgs.size * retainedFrames;
+                * GraphicsBuffer.IndirectDrawIndexedArgs.size * 2;
             buffers.ArgumentUploader.PruneUploadBufferPoolOnFrameCleanup(retainedArguments);
         }
 

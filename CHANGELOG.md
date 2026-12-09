@@ -103,9 +103,11 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- The Editor no longer hangs when the Scene view shows many impostors on Vulkan. Upload buffers whose fence had passed
-  were locked again in the same rendered frame, and Vulkan waits for that frame to end before it allows the lock.
-  Buffers now return to the pool only after the frame that used them.
+- The Editor no longer hangs on Vulkan, for example when zooming the Scene view out over a large forest. The sparse
+  uploader locked its upload buffers for writing, and Vulkan can wait on such a lock for GPU work that the blocked main
+  thread has not submitted yet. Neither fences nor frame counts made reuse safe in the Editor. Jobs now write into CPU
+  staging arrays, which `SetData` copies into the upload buffers, so nothing locks GPU memory and buffers serve the
+  next commit at once. Main-thread upload time did not grow.
 - Distant forests no longer render as a sky-coloured checkerboard. Hardware alpha-to-coverage dithers on single-sample
   targets and gives overlapping trees the same samples, so impostors looked see-through. Depth passes now clip, the
   offscreen composite blends premultiplied on single-sample camera targets, and the colour passes write their own

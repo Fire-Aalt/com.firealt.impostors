@@ -13,6 +13,8 @@ namespace Impostors
     internal class BufferPool : IDisposable
     {
         private List<GraphicsBuffer> m_Buffers;
+        // CPU copies that jobs write into. Each is copied into its buffer with SetData when committed.
+        private List<NativeArray<byte>> m_Staging;
         private Stack<int> m_FreeBufferIds;
         private Stack<int> m_BuffersReleased;
 
@@ -25,6 +27,7 @@ namespace Impostors
         public BufferPool(int count, int stride, GraphicsBuffer.Target target, GraphicsBuffer.UsageFlags usageFlags)
         {
             m_Buffers = new List<GraphicsBuffer>();
+            m_Staging = new List<NativeArray<byte>>();
             m_FreeBufferIds = new Stack<int>();
             m_BuffersReleased = new Stack<int>();
 
@@ -42,6 +45,11 @@ namespace Impostors
                 {
                     m_Buffers[i].Dispose();
                 }
+
+                if (m_Staging[i].IsCreated)
+                {
+                    m_Staging[i].Dispose();
+                }
             }
         }
 
@@ -49,16 +57,19 @@ namespace Impostors
         {
             var cb = new GraphicsBuffer(m_Target, m_UsageFlags, m_Count, m_Stride);
             cb.name = "SparseUploaderBuffer";
+            var staging = new NativeArray<byte>(m_Count * m_Stride, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
             if (m_BuffersReleased.Count > 0)
             {
                 var id = m_BuffersReleased.Pop();
                 m_Buffers[id] = cb;
+                m_Staging[id] = staging;
                 return id;
             }
             else
             {
                 var id = m_Buffers.Count;
                 m_Buffers.Add(cb);
+                m_Staging.Add(staging);
                 return id;
             }
         }
@@ -74,6 +85,11 @@ namespace Impostors
         public GraphicsBuffer GetBufferFromId(int id)
         {
             return m_Buffers[id];
+        }
+
+        public NativeArray<byte> GetStagingFromId(int id)
+        {
+            return m_Staging[id];
         }
 
         public void PutBufferId(int id)
@@ -95,6 +111,8 @@ namespace Impostors
                 var id = m_FreeBufferIds.Pop();
                 var buffer = GetBufferFromId(id);
                 buffer.Dispose();
+                m_Staging[id].Dispose();
+                m_Staging[id] = default;
                 m_BuffersReleased.Push(id);
                 memoryToFree -= m_Count * m_Stride;
             }

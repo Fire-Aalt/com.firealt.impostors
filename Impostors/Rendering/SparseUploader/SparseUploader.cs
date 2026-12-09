@@ -32,29 +32,6 @@ namespace Impostors
         private long m_CurrentFrameUploadSize;
         private long m_MaxUploadSize;
 
-        class FrameData
-        {
-            public Stack<int> m_Buffers;
-
-            // Passes once the GPU has run this frame's copy dispatches, so its upload buffers can be locked again.
-            public GraphicsFence m_Fence;
-            public bool m_Fenced;
-
-            // The rendered frame that committed these buffers. Unity's Vulkan backend tracks a buffer's GPU use per
-            // rendered frame, so it must have ended too before the buffers are locked again.
-            public int m_RenderedFrame;
-
-            public FrameData()
-            {
-                m_Buffers = new Stack<int>();
-            }
-
-            public bool IsComplete => !m_Fenced || m_Fence.passed;
-        }
-
-        Stack<FrameData> m_FreeFrameData;
-        List<FrameData> m_FrameData;
-
         ThreadedSparseUploaderData* m_ThreadData;
 
         ComputeShader m_SparseUploaderShader;
@@ -95,10 +72,8 @@ namespace Impostors
 
             m_DestinationBuffer = destinationBuffer;
 
-            m_UploadBufferPool = new BufferPool(m_BufferChunkSize / 4, 4, GraphicsBuffer.Target.Raw, GraphicsBuffer.UsageFlags.LockBufferForWrite);
+            m_UploadBufferPool = new BufferPool(m_BufferChunkSize / 4, 4, GraphicsBuffer.Target.Raw, GraphicsBuffer.UsageFlags.None);
             m_MappedBuffers = new NativeArray<MappedBuffer>();
-            m_FreeFrameData = new Stack<FrameData>();
-            m_FrameData = new List<FrameData>();
 
             m_ThreadData = (ThreadedSparseUploaderData*)UnsafeUtility.Malloc(sizeof(ThreadedSparseUploaderData),
                 UnsafeUtility.AlignOf<ThreadedSparseUploaderData>(), Allocator.Persistent);
@@ -170,104 +145,6 @@ namespace Impostors
             m_DestinationBuffer = buffer;
         }
 
-        internal static int NumFramesInFlight
-        {
-            get
-            {
-                // The number of frames in flight at the same time
-                // depends on the Graphics device that we are using.
-                // This number tells how long we need to keep the buffers
-                // for a given frame alive. For example, if this is 4,
-                // we can reclaim the buffers for a frame after 4 frames have passed.
-                int numFrames = 0;
-
-                switch (SystemInfo.graphicsDeviceType)
-                {
-                    case GraphicsDeviceType.Vulkan:
-                    case GraphicsDeviceType.Direct3D11:
-                    case GraphicsDeviceType.Direct3D12:
-                    case GraphicsDeviceType.PlayStation4:
-                    case GraphicsDeviceType.PlayStation5:
-                    case GraphicsDeviceType.XboxOne:
-                    case GraphicsDeviceType.GameCoreXboxOne:
-                    case GraphicsDeviceType.GameCoreXboxSeries:
-                    case GraphicsDeviceType.OpenGLCore:
-
-                    // OpenGL ES 2.0 is no longer supported in Unity 2023.1 and later
-#if !UNITY_2023_1_OR_NEWER
-                    case GraphicsDeviceType.OpenGLES2:
-#endif
-
-                    case GraphicsDeviceType.OpenGLES3:
-                    case GraphicsDeviceType.PlayStation5NGGC:
-                        numFrames = 3;
-                        break;
-                    case GraphicsDeviceType.Switch:
-                    case GraphicsDeviceType.Metal:
-                    default:
-                        numFrames = 4;
-                        break;
-                }
-
-                // Use at least as many frames as the quality settings have, but use a platform
-                // specific lower limit in any case.
-                numFrames = math.max(numFrames, QualitySettings.maxQueuedFrames);
-
-                return numFrames;
-            }
-        }
-
-        /// <summary>
-        /// Returns the upload buffers of every committed frame the GPU has finished with to the pool.
-        /// </summary>
-        /// <remarks>
-        /// On Vulkan, <see cref="GraphicsBuffer.LockBufferForWrite{T}"/> blocks until the GPU no longer reads the buffer.
-        /// A buffer whose readers are still unsubmitted in the current frame never gets there, so locking it deadlocks
-        /// the main thread. Counting commits cannot tell when that is safe: the Editor culls one view many times within
-        /// a frame. Each frame's buffers are therefore fenced after their copy dispatches and recycled only once the
-        /// fence has passed. Fences pass in submission order, so recovery stops at the first unfinished frame.
-        ///
-        /// A fence can pass in the middle of a rendered frame, because the Editor submits work for each of its views.
-        /// Vulkan still counts the buffer as used by the current frame, and locking it again waits for that frame to
-        /// end, which it cannot while the main thread waits: zooming the Scene view out over a large forest hung the
-        /// Editor this way. Buffers committed in the current rendered frame therefore stay out of the pool.
-        /// </remarks>
-        private void RecoverBuffers()
-        {
-            int numFree = 0;
-            int renderedFrame = Time.renderedFrameCount;
-            if (SystemInfo.supportsGraphicsFence)
-            {
-                while (numFree < m_FrameData.Count && m_FrameData[numFree].IsComplete
-                       && m_FrameData[numFree].m_RenderedFrame != renderedFrame)
-                {
-                    numFree++;
-                }
-            }
-            else if (m_FrameData.Count > NumFramesInFlight + 1)
-            {
-                // Without fences, fall back to counting frames.
-                numFree = m_FrameData.Count - (NumFramesInFlight + 1);
-            }
-
-            for (int i = 0; i < numFree; ++i)
-            {
-                while (m_FrameData[i].m_Buffers.Count > 0)
-                {
-                    var buffer = m_FrameData[i].m_Buffers.Pop();
-                    m_UploadBufferPool.PutBufferId(buffer);
-                }
-
-                m_FrameData[i].m_Fenced = false;
-                m_FreeFrameData.Push(m_FrameData[i]);
-            }
-
-            if (numFree > 0)
-            {
-                m_FrameData.RemoveRange(0, numFree);
-            }
-        }
-
         /// <summary>
         /// Begins a new upload frame and returns a new ThreadedSparseUploader that is valid until the next call to
         /// SparseUploader.EndAndCommit.
@@ -282,10 +159,7 @@ namespace Impostors
         /// <returns>Returns a new ThreadedSparseUploader that must be passed to SparseUploader.EndAndCommit later.</returns>
         public ThreadedSparseUploader Begin(int maxDataSizeInBytes, int biggestDataUpload, int maxOperationCount)
         {
-            // First: recover all buffers from the previous frames (if any)
-            RecoverBuffers();
-
-            // Second: calculate total size needed this frame, allocate buffers and map what is needed
+            // Calculate total size needed this frame, allocate buffers and map what is needed
             var operationSize = UnsafeUtility.SizeOf<Operation>();
             var maxOperationSizeInBytes = maxOperationCount * operationSize;
             var sizeNeeded = maxOperationSizeInBytes + maxDataSizeInBytes;
@@ -304,8 +178,7 @@ namespace Impostors
             for(int i = 0; i < numBuffersNeeded; ++i)
             {
                 var id = m_UploadBufferPool.GetBufferId();
-                var cb = m_UploadBufferPool.GetBufferFromId(id);
-                var data = cb.LockBufferForWrite<byte>(0, m_BufferChunkSize);
+                var data = m_UploadBufferPool.GetStagingFromId(id);
                 var marker = MappedBuffer.PackMarker(0, m_BufferChunkSize);
                 m_MappedBuffers[i] = new MappedBuffer
                 {
@@ -364,11 +237,10 @@ namespace Impostors
 
             int numBuffers = m_ThreadData->m_NumBuffers;
 
-            // If there is no work for us to do, early out so we don't add empty entries into m_FrameData
+            // If there is no work for us to do, early out
             if (numBuffers == 0 && !m_MappedBuffers.IsCreated)
                 return;
 
-            var frameData = m_FreeFrameData.Count > 0 ? m_FreeFrameData.Pop() : new FrameData();
             for (int iBuf = 0; iBuf < numBuffers; ++iBuf)
             {
                 var mappedBuffer = m_MappedBuffers[iBuf];
@@ -379,28 +251,20 @@ namespace Impostors
 
                 if (numOps > 0)
                 {
-                    graphicsBuffer.UnlockBufferAfterWrite<byte>(m_BufferChunkSize);
+                    // Operations fill the chunk from the start and data from the end, so upload just those two ranges.
+                    var words = m_UploadBufferPool.GetStagingFromId(graphicsBufferID).Reinterpret<uint>(sizeof(byte));
+                    int operationWords = (int)((operationOffset + 3) / 4);
+                    int dataWord = (int)(dataOffset / 4);
+                    graphicsBuffer.SetData(words, 0, 0, operationWords);
+                    graphicsBuffer.SetData(words, dataWord, dataWord, words.Length - dataWord);
 
                     DispatchUploads(numOps, graphicsBuffer);
-
-                    frameData.m_Buffers.Push(graphicsBufferID);
                 }
-                else
-                {
-                    graphicsBuffer.UnlockBufferAfterWrite<byte>(0);
-                    m_UploadBufferPool.PutBufferId(graphicsBufferID);
-                }
-            }
 
-            if (frameData.m_Buffers.Count > 0 && SystemInfo.supportsGraphicsFence)
-            {
-                frameData.m_Fence = Graphics.CreateGraphicsFence(GraphicsFenceType.CPUSynchronisation,
-                    SynchronisationStageFlags.ComputeProcessing);
-                frameData.m_Fenced = true;
+                // SetData copies the staging data now and orders the copy after earlier reads of the buffer, so the
+                // buffer can serve the next commit at once, even within the same frame.
+                m_UploadBufferPool.PutBufferId(graphicsBufferID);
             }
-
-            frameData.m_RenderedFrame = Time.renderedFrameCount;
-            m_FrameData.Add(frameData);
 
             if (m_MappedBuffers.IsCreated)
                 m_MappedBuffers.Dispose();
@@ -435,11 +299,7 @@ namespace Impostors
                 {
                     var mappedBuffer = m_MappedBuffers[iBuf];
                     MappedBuffer.UnpackMarker(mappedBuffer.m_Marker, out var operationOffset, out var dataOffset);
-                    var graphicsBufferID = mappedBuffer.m_BufferID;
-                    var graphicsBuffer = m_UploadBufferPool.GetBufferFromId(graphicsBufferID);
-
-                    graphicsBuffer.UnlockBufferAfterWrite<byte>(0);
-                    m_UploadBufferPool.PutBufferId(graphicsBufferID);
+                    m_UploadBufferPool.PutBufferId(mappedBuffer.m_BufferID);
                 }
 
                 m_MappedBuffers.Dispose();
