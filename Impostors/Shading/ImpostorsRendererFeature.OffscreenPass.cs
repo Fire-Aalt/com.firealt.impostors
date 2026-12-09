@@ -35,8 +35,6 @@ namespace Impostors
             private static readonly int ImpostorSharpness = Shader.PropertyToID("_ImpostorSharpness");
             private static readonly int CompositeAlphaToMask = Shader.PropertyToID("_ImpostorCompositeAlphaToMask");
             private static readonly int CompositeFullOnly = Shader.PropertyToID("_ImpostorCompositeFullOnly");
-            private static readonly int VisibilityTest = Shader.PropertyToID("_ImpostorVisibilityTest");
-            private static readonly int VisibilityParams = Shader.PropertyToID("_ImpostorVisibilityParams");
 
             private PrepassHandoffPass _handoff;
             private float _scale;
@@ -67,10 +65,6 @@ namespace Impostors
                 // Cleared first, so the silhouette pass never composites a buffer this camera did not shade.
                 OffscreenFrameData shared = frameData.GetOrCreate<OffscreenFrameData>();
                 shared.Reset();
-                // Read once: a later camera must not see keys another camera's depth pass wrote.
-                VisibilityFrameData keys = frameData.GetOrCreate<VisibilityFrameData>();
-                TextureHandle visibility = keys.Keys;
-                keys.Reset();
                 if (!_handoff.OffscreenActive)
                 {
                     return;
@@ -91,8 +85,7 @@ namespace Impostors
                     SortingCriteria.None);
                 var filtering = new FilteringSettings(RenderQueueRange.opaque);
                 var parameters = new RendererListParams(rendering.cullResults, drawing, filtering);
-                AddShadePass(graph, parameters, native, width, height, color, depth, resources.cameraDepthTexture.IsValid(),
-                    visibility);
+                AddShadePass(graph, parameters, native, width, height, color, depth, resources.cameraDepthTexture.IsValid());
                 bool primed = _handoff.PrimedComposite;
                 bool targetMsaa = graph.GetTextureDesc(resources.activeColorTexture).msaaSamples != MSAASamples.None;
                 AddCompositePass(graph, resources, width, height, color, depth, primed, targetMsaa);
@@ -125,18 +118,9 @@ namespace Impostors
             }
 
             private void AddShadePass(RenderGraph graph, RendererListParams parameters, RenderTextureDescriptor native,
-                int width, int height, TextureHandle color, TextureHandle depth, bool sceneDepth, TextureHandle visibility)
+                int width, int height, TextureHandle color, TextureHandle depth, bool sceneDepth)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(SHADE_PASS_NAME, out ShadeData data);
-                data.VisibilityTest = visibility.IsValid() ? 1 : 0;
-                data.VisibilityParams = new Vector4((float)native.width / width, (float)native.height / height,
-                    native.width - 1, native.height - 1);
-                if (visibility.IsValid())
-                {
-                    // Bound as the global the depth pass set after it wrote the keys.
-                    builder.UseTexture(visibility);
-                }
-
                 data.Renderers = graph.CreateRendererList(parameters);
                 data.ScaledParams = new Vector4(width, height, 1 + 1f / width, 1 + 1f / height);
                 data.NativeParams = new Vector4(native.width, native.height, 1 + 1f / native.width, 1 + 1f / native.height);
@@ -157,10 +141,7 @@ namespace Impostors
                     cmd.SetGlobalVector(ScaledScreenParams, pass.ScaledParams);
                     cmd.SetGlobalFloat(NativeScreenHeight, pass.NativeParams.y);
                     cmd.SetGlobalFloat(SceneDepthTest, pass.SceneDepth);
-                    cmd.SetGlobalFloat(VisibilityTest, pass.VisibilityTest);
-                    cmd.SetGlobalVector(VisibilityParams, pass.VisibilityParams);
                     cmd.DrawRendererList(pass.Renderers);
-                    cmd.SetGlobalFloat(VisibilityTest, 0);
                     cmd.SetGlobalFloat(SceneDepthTest, 0);
                     cmd.SetGlobalVector(ScaledScreenParams, pass.NativeParams);
                     cmd.SetGlobalFloat(AlphaToMaskAvailable, pass.AlphaToMask);
@@ -227,8 +208,6 @@ namespace Impostors
                 public float AlphaToMask;
                 public float BufferAlphaToMask;
                 public float SceneDepth;
-                public float VisibilityTest;
-                public Vector4 VisibilityParams;
             }
 
             private sealed class CompositeData

@@ -8,14 +8,6 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- **Impostors Renderer Feature › Visibility Keys**, on by default. The impostor depth pass also writes a 32-bit key
-  per tree (a visibility buffer, after Burns and Hunt 2013), and the offscreen shade skips every 2×2 pixel quad that
-  other trees own entirely, before reconstructing it. Conservative proxies lie in front of the surface, so in dense
-  forests the depth test let most hidden fragments through: on the Valley benchmark's close view the shade ran 22.5M
-  fragments for 1.2M pixels. Only trees at least 6 pixels across claim pixels, and a tree keeps all samples of the
-  pixels it owns, so partly covered samples are never left for hidden trees to fill: the image matches the shade
-  without keys. Shade time fell from 10.0 to 7.5 ms, for 0.3-0.6 ms more in the depth pass. Needs Occluded Depth
-  Rejection, a depth-normals prepass and a Render Scale of at least 0.5.
 - **Strip proxies** are the only impostor proxy. Each impostor draws a camera-facing card cut into 16, 8, 4 or 1
   rows that follow the outline it can draw from the current view. Every impostor bake bakes the rows, and a
   definition without them is invalid, like one without its textures. Camera GPU time in the pit and valley
@@ -51,6 +43,9 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and **Strip Proxies**, `ImpostorHullDetail`, the `_IMPOSTOR_VERTEX_VIEW` keyword and the fragment 14-DOP ray clip.
   `ImpostorDefinition.Proxy` (the 14-DOP mesh) is replaced by `DiagonalMin` and `DiagonalMax`, which with `Bounds` hold
   the volume the strip bake clips rays to. Definition version 4: older definitions must be rebaked.
+- **Impostors Renderer Feature › Visibility Keys** is removed. The per-tree keys let the offscreen shade skip trees
+  hidden behind hull proxies, which lay far in front of the surface. Strips are tight enough that few such fragments
+  remain, and the keys cost more than they saved: 1.0 ms on the Valley close view and 1.4 ms in the pit view.
 
 - Main light shadow casters are assigned only to the cascades they can shadow, using the light-space culling spheres
   like Unity's own shadow culling (Entities Graphics' receiver sphere culler). Plane tests alone put every caster into

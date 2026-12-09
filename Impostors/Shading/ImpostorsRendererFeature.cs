@@ -16,7 +16,6 @@ namespace Impostors
     public sealed partial class ImpostorsRendererFeature : ScriptableRendererFeature
     {
         private const float NATIVE_SCALE = .999f;
-        private const float MINIMUM_VISIBILITY_SCALE = .5f;
         private const string COMPOSITE_SHADER_NAME = "Hidden/Impostors/OffscreenComposite";
         private static readonly int ShadowStrength = Shader.PropertyToID("_ImpostorMainLightShadowStrength");
 
@@ -70,11 +69,6 @@ namespace Impostors
             + "hidden behind the nearer bands, at the cost of one depth copy per band. 1 draws all impostors at once.")]
         [Range(1, 8)]
         public int DepthBands = 1;
-
-        [Tooltip("Writes a key per tree next to impostor depth, so the offscreen shade skips the trees that lost each "
-            + "pixel instead of reconstructing them. Costs one 32-bit target at camera resolution. Needs Occluded Depth "
-            + "Rejection, a depth-normals prepass and a Render Scale of at least 0.5.")]
-        public bool VisibilityKeys = true;
 
         [Tooltip("Lets Game cameras leave out far instances of the prototypes that set Far Thinning Distances on their "
             + "Impostor Definition. Off draws every instance.")]
@@ -229,9 +223,7 @@ namespace Impostors
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {
-                // The shade's owner test reads a 2x2 texel footprint, which covers a buffer pixel down to half resolution.
-                _depthPass.Setup(_handoffPass, _composite, DepthBands, OcclusionCulling ? _occlusionShader : null,
-                    VisibilityKeys && offscreen && RenderScale >= MINIMUM_VISIBILITY_SCALE);
+                _depthPass.Setup(_handoffPass, _composite, DepthBands, OcclusionCulling ? _occlusionShader : null);
                 renderer.EnqueuePass(_depthPass);
             }
 
