@@ -236,6 +236,8 @@ float ImpostorDetail(float3 cameraOS)
  return ImpostorDetailFromPixels(pixels,_DetailFullPixels,_DetailReducedPixels);
 }
 
+// Set by the renderer feature: 1 while Impostor Normals Mode is disabled.
+float _ImpostorFlatNormals;
 float4 LoadViewRectangle(float frame)
 {
  float4 rectangle=float4(1-2*_Border,1-2*_Border,_Border,_Border);
@@ -627,8 +629,9 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  #if defined(IMPOSTOR_NORMALS)
  // At the lowest detail the depth-normals pass writes a normal facing the viewer and skips the surface fetches. Such
  // trees span only a few SSAO samples, and in the valley views the image did not change; the pit's GPU frame fell
- // by 0.8 ms. Lit passes keep the baked normals.
- bool flatNormal=iv.detail<=0;
+ // by 0.8 ms. Lit passes keep the baked normals. With Impostor Normals Mode disabled, every impostor that URP's own
+ // prepass draws does the same (_ImpostorFlatNormals).
+ bool flatNormal=iv.detail<=0||_ImpostorFlatNormals>.5;
  if(flatNormal)surfaceFocus=0;
  #endif
  float surfaceWeight=0;

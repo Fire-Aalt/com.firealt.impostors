@@ -59,6 +59,11 @@ namespace Impostors
             + "graphics API loses conservative depth (e.g. Vulkan).")]
         public bool OccludedDepthRejection = true;
 
+        [Tooltip("Disabled: impostors write depth only. None of the post-processing effects that need normals, such as "
+            + "SSAO, are visible at the distances impostors are usually used at. Auto: impostors draw normals whenever "
+            + "something requests them, such as SSAO.")]
+        public ImpostorNormalsMode ImpostorNormalsMode = ImpostorNormalsMode.Disabled;
+
         [Tooltip("Edge length in meters of the square X/Z cells that group impostor instances into chunks. Chunks are "
             + "culled and depth sorted as a whole, so smaller cells cull and order more tightly at the cost of more chunks "
             + "and draw commands. Shared by every impostor renderer; changing it regroups all instances.")]
@@ -214,7 +219,7 @@ namespace Impostors
             }
 
             int stencilBit = 1 << Mathf.Clamp(PrimedStencilBit, 0, 3);
-            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinning);
+            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinning, ImpostorNormalsMode == ImpostorNormalsMode.Auto);
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {

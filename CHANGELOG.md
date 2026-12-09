@@ -8,6 +8,11 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Impostors Renderer Feature › Impostor Normals Mode**, *Disabled* by default. Disabled impostors write depth only:
+  effects that need normals, such as SSAO, are not visible at the distances impostors are usually used at. *Auto*
+  draws impostor normals whenever URP's prepass writes the normals texture. Where URP's own prepass draws impostors,
+  Disabled writes a normal facing the viewer instead of reading baked normals. GPU frame time in the valley benchmark
+  fell by about 5% (pit 20.6 to 19.4 ms), with an unchanged image.
 - **Strip proxies** are the only impostor proxy. Each impostor draws a camera-facing card cut into 16, 8, 4 or 1
   rows that follow the outline it can draw from the current view. Every impostor bake bakes the rows, and a
   definition without them is invalid, like one without its textures. Camera GPU time in the pit and valley

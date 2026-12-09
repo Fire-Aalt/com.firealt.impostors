@@ -16,6 +16,7 @@ namespace Impostors
         private static readonly int AlphaToMaskAvailable = Shader.PropertyToID("_AlphaToMaskAvailable");
         private static readonly int SceneDepthTest = Shader.PropertyToID("_ImpostorSceneDepthTest");
         private static readonly int DepthPrimed = Shader.PropertyToID("_ImpostorDepthPrimed");
+        private static readonly int FlatNormalsId = Shader.PropertyToID("_ImpostorFlatNormals");
 
         private static System.Func<ScriptableRenderer, bool> _useDepthPriming;
         private static bool _useDepthPrimingResolved;
@@ -112,14 +113,18 @@ namespace Impostors
 
             public PrepassOwnership Owned { get; private set; }
 
+            /// <summary>Whether impostors draw normals when URP's prepass writes the normals texture.</summary>
+            public bool DrawNormals { get; private set; }
+
             /// <summary>Whether impostors are shaded into the offscreen buffer for this camera.</summary>
             public bool OffscreenActive { get; private set; }
 
             /// <summary>Whether the offscreen buffer is composited through the primed stencil mask.</summary>
             public bool PrimedComposite { get; private set; }
 
-            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, bool farThinning)
+            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, bool farThinning, bool drawNormals)
             {
+                DrawNormals = drawNormals;
                 _farThinning = farThinning;
                 _ownDepth = ownDepth;
                 _offscreen = offscreen;
@@ -162,6 +167,7 @@ namespace Impostors
                 data.AlphaToMask = frameData.Get<UniversalCameraData>().cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0;
                 // Game cameras only: the Scene View and previews always show every tree.
                 data.FarThinning = _farThinning && frameData.Get<UniversalCameraData>().cameraType == CameraType.Game ? 1 : 0;
+                data.FlatNormals = DrawNormals ? 0 : 1;
                 builder.AllowGlobalStateModification(true);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (HandoffData pass, UnsafeGraphContext context) =>
@@ -172,6 +178,9 @@ namespace Impostors
                     // left. Alpha-clipped prepass draws must clip exactly like the opaque pass, which primed depth requires.
                     context.cmd.SetGlobalFloat(AlphaToMaskAvailable, pass.AlphaToMask);
                     context.cmd.SetGlobalFloat(FarThinningId, pass.FarThinning);
+                    // When URP's own prepass draws impostors it picks their depth-normals pass, so with normals disabled
+                    // that pass writes a normal facing the viewer and skips the baked normal reads.
+                    context.cmd.SetGlobalFloat(FlatNormalsId, pass.FlatNormals);
                 });
             }
 
@@ -181,6 +190,7 @@ namespace Impostors
                 public float Primed;
                 public float AlphaToMask;
                 public float FarThinning;
+                public float FlatNormals;
             }
         }
 
@@ -240,9 +250,10 @@ namespace Impostors
                 bool primed = _handoff.Owned == PrepassOwnership.Primed;
                 // A primed prepass fills the depth attachment, and URP has already copied it, opaques only, to the texture.
                 TextureHandle depth = primed ? resources.activeDepthTexture : resources.cameraDepthTexture;
-                // In forward paths the normals texture exists only when URP's prepass writes it.
+                // In forward paths the normals texture exists only when URP's prepass writes it. With Impostor Normals Mode
+                // disabled, impostors draw their depth-only pass and leave it as the opaques wrote it.
                 TextureHandle normals = resources.cameraNormalsTexture;
-                bool writeNormals = normals.IsValid();
+                bool writeNormals = normals.IsValid() && _handoff.DrawNormals;
                 // The software early depth test needs random-access 32-bit integer images; XR's texture arrays keep the
                 // copied opaque depth instead.
                 bool image = !camera.xr.enabled && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt,
