@@ -30,8 +30,9 @@ namespace Impostors.Editor
         /// <summary>Drop the geometric normal and metalness that Normal Strength and Metallic Influence need.</summary>
         DiscardAdjustmentData = 1 << 2,
 
-        /// <summary>Shade impostors with the main light only, skipping point and spot lights.</summary>
-        DisableImpostorAdditionalLights = 1 << 3,
+        // 1 << 3 made impostors ignore additional lights. Their clustered loop costs little where no light reaches an
+        // impostor, and the renderer feature already drops it for cameras without additional lights. OnAfterDeserialize
+        // clears it.
     }
 
     [CreateAssetMenu(menuName = MENU_NAME)]
@@ -42,6 +43,7 @@ namespace Impostors.Editor
 
         private const string MENU_NAME = "Impostors/Bake Settings";
         private const int ABSENT = -1;
+        private const ImpostorOptimizationFlags REMOVED_ADDITIONAL_LIGHTS_FLAG = (ImpostorOptimizationFlags)(1 << 3);
 
         public int Frames = 12;
 
@@ -80,8 +82,7 @@ namespace Impostors.Editor
             + "that array's memory.\nCompact Depth: depth at half resolution in BC4 instead of full-resolution R16, a "
             + "sixteenth of that array's memory; parallax is less precise on very large close-up impostors.\nDiscard "
             + "Adjustment Data: drop the geometric normal and metalness that Normal Strength and Metallic Influence "
-            + "need, saving a full array while both stay at 1.\nDisable Impostor Additional Lights: impostors ignore point "
-            + "and spot lights and skip their per-pixel light loop. Mesh LODs stay lit by them.")]
+            + "need, saving a full array while both stay at 1.")]
         public ImpostorOptimizationFlags OptimizationFlags = DEFAULT_OPTIMIZATIONS;
 
         // Settings saved before Optimization Flags stored three toggles. A missing toggle keeps ABSENT.
@@ -112,12 +113,6 @@ namespace Impostors.Editor
             set => Set(ImpostorOptimizationFlags.DiscardAdjustmentData, value);
         }
 
-        public bool DisableImpostorAdditionalLights
-        {
-            get => Has(ImpostorOptimizationFlags.DisableImpostorAdditionalLights);
-            set => Set(ImpostorOptimizationFlags.DisableImpostorAdditionalLights, value);
-        }
-
         /// <summary>The level of <paramref name="group"/> that <see cref="SourceLod"/> selects.</summary>
         public static int ResolveSourceLod(ImpostorSourceLod sourceLod, LODGroup group)
         {
@@ -130,6 +125,7 @@ namespace Impostors.Editor
 
         void ISerializationCallbackReceiver.OnAfterDeserialize()
         {
+            OptimizationFlags &= ~REMOVED_ADDITIONAL_LIGHTS_FLAG;
             // Source LOD used to be a level index. Anything past LOD0 now means the last level.
             if ((int)SourceLod > (int)ImpostorSourceLod.LastLod)
             {

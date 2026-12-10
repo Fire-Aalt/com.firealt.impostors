@@ -13,10 +13,17 @@ namespace Impostors.Data
         [Tooltip("The last successfully baked data. Editing the prefab never starts a bake.")]
         public ImpostorDefinition Definition;
 
+        [Tooltip("Whether impostors render into realtime shadow maps. They cast only while this is on and every "
+            + "renderer of every LOD casts shadows, like the meshes they replace. Turn it off when impostors start "
+            + "beyond the shadow distance: their shadow-map culling and draws are then skipped. Mesh LODs keep their "
+            + "own shadow settings. Whether impostors receive shadows is set on their material.")]
+        public bool CastShadows = true;
+
         /// <summary>
-        /// Whether baked entities cast realtime shadows: only when every renderer of every LOD casts shadows.
+        /// Whether baked entities cast realtime shadows: only with Cast Shadows on and when every renderer of every LOD
+        /// casts shadows.
         /// </summary>
-        public bool RealtimeShadows => CastsRealtimeShadows(GetComponentInChildren<LODGroup>(true),
+        public bool RealtimeShadows => CastShadows && CastsRealtimeShadows(GetComponentInChildren<LODGroup>(true),
             GetComponentsInChildren<Renderer>(true));
 
         /// <summary>

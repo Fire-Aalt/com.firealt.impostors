@@ -24,8 +24,11 @@ namespace Impostors
             SetKeyword(material, ImpostorShaderKeywords.REFLECTANCE_ADJUSTMENTS, HasReflectanceAdjustments(material));
             SetKeyword(material, ImpostorShaderKeywords.SUBSURFACE,
                 material.HasFloat(ImpostorShaderProperties.SubsurfaceScattering) && !IsToggleOff(material, ImpostorShaderProperties.SubsurfaceScattering));
-            SetKeyword(material, ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS,
-                IsToggleOff(material, ImpostorShaderProperties.AdditionalLights));
+            SetKeyword(material, ImpostorShaderKeywords.RECEIVE_SHADOWS_OFF,
+                IsToggleOff(material, ImpostorShaderProperties.ReceiveShadows));
+            // The removed Disable Impostor Additional Lights setting enabled the global keyword on materials, which would
+            // override the renderer feature's per-camera choice.
+            material.DisableKeyword(ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS);
         }
 
         private static bool IsToggleOff(Material material, int property)

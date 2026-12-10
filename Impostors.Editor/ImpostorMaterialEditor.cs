@@ -119,6 +119,15 @@ namespace Impostors.Editor
                 + "but they switch views instead of blending as the camera moves."),
         };
 
+        private static readonly Row[] Optimizations =
+        {
+            new(ImpostorShaderProperties.RECEIVE_SHADOWS_NAME, "Receive shadows",
+                "Off compiles shading without the main light's and additional lights' realtime shadow lookups. Turn it "
+                + "off when impostors start beyond the shadow distance, where the lookup always returns full light. The "
+                + "baked self-shadow volume still shades the tree; nearer impostors lose shadows from other objects. "
+                + "Whether impostors cast shadows is set on the Impostor component."),
+        };
+
         private bool _advanced;
         private bool _bakedData;
 
@@ -133,6 +142,7 @@ namespace Impostors.Editor
             DrawSection(editor, properties, "Reflectance", Reflectance, hasAdjustmentData);
             DrawSection(editor, properties, "Captured occlusion", Occlusion, hasAdjustmentData);
             DrawSection(editor, properties, "Captured emission", Emission, hasAdjustmentData);
+            DrawSection(editor, properties, "Optimizations", Optimizations, hasAdjustmentData);
             _advanced = EditorGUILayout.Foldout(_advanced, ADVANCED_LABEL, true);
             if (_advanced)
             {

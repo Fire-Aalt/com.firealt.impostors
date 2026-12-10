@@ -903,7 +903,9 @@ void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT IMPOSTOR_DEPTH_OUTPUT IMPOSTOR_COVERA
  // point moved towards the light by a fraction of the capture radius to avoid acne.
  // Screen-space shadows are looked up at this pixel, so they take the surface itself.
  float3 shadowOffsetOS=MainLightScreenShadowsAvailable()?0:ImpostorWorldToObjectDir(_MainLightPosition.xyz)*(_ShadowReceiverBias*_CaptureRadius);
+ #if !defined(_IMPOSTOR_RECEIVE_SHADOWS_OFF)
  data.shadowCoord=TransformWorldToShadowCoord(TransformObjectToWorld(h.positionOS+shadowOffsetOS),false);
+ #endif
  data.normalizedScreenSpaceUV=GetNormalizedScreenSpaceUV(v.positionCS);
  SurfaceData surface=(SurfaceData)0;
  // Preserve diffuse energy and F0 for both source workflows using URP's BRDF.

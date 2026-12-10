@@ -14,6 +14,7 @@
 #pragma shader_feature_local_fragment _SPECULARHIGHLIGHTS_OFF
 #pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF
 #pragma shader_feature_local_fragment _IMPOSTOR_SUBSURFACE
+#pragma shader_feature_local_fragment _IMPOSTOR_RECEIVE_SHADOWS_OFF
 #pragma multi_compile_fragment _ _IMPOSTOR_NO_ADDITIONAL_LIGHTS
 #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
 #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN

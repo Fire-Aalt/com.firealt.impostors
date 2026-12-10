@@ -8,6 +8,12 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Impostor material › Optimizations › Receive shadows**, on by default. Off compiles forward shading without the
+  main light's and additional lights' realtime shadow lookups, for impostors beyond the shadow distance; the baked
+  self-shadow volume still shades them. **Impostor › Cast shadows**, on by default, decides per prefab whether its
+  impostors render into shadow maps; they still cast only when every LOD renderer does. Pit benchmark at base clocks
+  with both off, impostor shading: 7.5 -> 7.0 ms at the bottom and 10.9 -> 9.9 ms at 800 m. Screenshots of both views
+  match, as no shadow map reaches the impostors there; casting showed no measurable GPU cost.
 - **Impostors Renderer Feature › Owner Ids**, on by default. The impostor depth pass also writes which tree won each
   pixel (a visibility buffer, after Burns and Hunt 2013), and primed impostors then shade in the feature's own pass
   after URP's opaque pass. That pass tests Less Equal against the final depth and exports no depth, so the hardware
@@ -54,6 +60,8 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Impostor forward shading builds the screen-space ambient occlusion factor once for subsurface transmission and URP's
+  lighting, like the main light's shadow. No measurable change in the pit benchmark.
 - Impostor forward shading reads the main light's shadow once for both subsurface transmission and URP's lighting,
   skips self-shadow frames without weight, issues instance-state loads before the early tests and queries the atlas
   size once per pixel. Pit opaque pass with owner IDs in URP's pass: 13.4 -> 12.7 ms at the bottom, 16.8 -> 15.0 ms at
@@ -121,6 +129,12 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   drawn proxy. Benchmark reports carry `HullProxy` in place of `CameraFacingProxy`.
 
 - Camera depth buckets span half an octave of distance instead of a full octave, and each bucket is its own draw range.
+
+### Removed
+
+- **Impostor Bake Settings › Optimization Flags › Disable Impostor Additional Lights**. Forward+ clusters already keep
+  lights away from impostors they don't reach, and the renderer feature still drops the light loop for cameras without
+  additional lights. Settings that had the flag drop it on load, and materials baked with it light normally again.
 
 ### Fixed
 

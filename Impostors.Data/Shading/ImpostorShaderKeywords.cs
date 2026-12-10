@@ -7,7 +7,12 @@ namespace Impostors.Data
         public const string COLOR_ADJUSTMENTS = "_IMPOSTOR_COLOR_ADJUSTMENTS";
         public const string REFLECTANCE_ADJUSTMENTS = "_IMPOSTOR_REFLECTANCE_ADJUSTMENTS";
         public const string SUBSURFACE = "_IMPOSTOR_SUBSURFACE";
+
+        /// <summary>Global, set by the renderer feature while the camera sees no additional lights.</summary>
         public const string NO_ADDITIONAL_LIGHTS = "_IMPOSTOR_NO_ADDITIONAL_LIGHTS";
+
+        /// <summary>Set when Receive Shadows is off: forward shading compiles without main-light and additional-light shadow reads.</summary>
+        public const string RECEIVE_SHADOWS_OFF = "_IMPOSTOR_RECEIVE_SHADOWS_OFF";
 
         /// <summary>Enabled by the renderer feature while its depth pass tests and writes the software depth image.</summary>
         public const string DEPTH_IMAGE = "_IMPOSTOR_DEPTH_IMAGE";

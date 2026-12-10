@@ -41,7 +41,7 @@ namespace Impostors.Authoring
             {
                 Definition = definition,
                 Layer = GetLayer(),
-                RealtimeShadows = CastsRealtimeShadows(),
+                RealtimeShadows = authoring.CastShadows && CastsRealtimeShadows(),
             });
         }
 

@@ -243,6 +243,9 @@ The impostor shader blends the nearest captured views, reconstructs depth with p
 and lights the result with URP's `UniversalFragmentPBR`.
 Impostors therefore receive Forward+ additional lights, cookies, reflection probes, fog and realtime shadows
 like the meshes.
+Materials whose impostors all stand beyond the shadow distance can turn off **Optimizations › Receive shadows**:
+shading then skips every realtime shadow lookup and keeps only the baked self-shadow volume.
+The **Impostor** component's **Cast shadows** decides whether impostors render into shadow maps.
 Mixed lighting, shadowmasks, APV and lightmaps are not supported.
 
 With **Render Scale** below 1, impostors are shaded into a smaller antialiased buffer and composited.

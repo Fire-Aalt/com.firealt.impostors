@@ -115,6 +115,7 @@ namespace Impostors.Editor
             }
 
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(Impostor.BakeSettings)));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(Impostor.CastShadows)));
             var component = (Impostor)target;
             Dictionary<Material, Material> previous = ImpostorMaterialRemap.Remaps(component);
             SerializedProperty remaps = serializedObject.FindProperty(nameof(Impostor.MaterialRemaps));

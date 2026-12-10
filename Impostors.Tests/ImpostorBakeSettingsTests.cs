@@ -25,34 +25,40 @@ namespace Impostors.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void DisableImpostorAdditionalLightsSelectsTheNoAdditionalLightsVariant(bool disable)
+        public void ReceiveShadowsOffSelectsTheNoShadowLookupVariant(bool receive)
         {
-            var settings = ScriptableObject.CreateInstance<ImpostorBakeSettings>();
-            Material material = null;
+            Material material = ImpostorBaker.CreateRuntimeMaterial(ImpostorTestAssets.Definition());
             try
             {
-                settings.DisableImpostorAdditionalLights = disable;
-                Assert.That((settings.OptimizationFlags & ImpostorOptimizationFlags.DisableImpostorAdditionalLights) != 0,
-                    Is.EqualTo(disable));
-
-                material = ImpostorBaker.CreateRuntimeMaterial(ImpostorTestAssets.Definition(),
-                    !settings.DisableImpostorAdditionalLights);
-                Assert.That(material.GetFloat(ImpostorShaderProperties.AdditionalLights), Is.EqualTo(disable ? 0 : 1));
-                Assert.That(material.IsKeywordEnabled(ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS), Is.EqualTo(disable));
+                Assert.That(material.IsKeywordEnabled(ImpostorShaderKeywords.RECEIVE_SHADOWS_OFF), Is.False, "New materials receive shadows.");
+                material.SetFloat(ImpostorShaderProperties.ReceiveShadows, receive ? 1 : 0);
+                ImpostorMaterialControls.ApplyKeywords(material);
+                Assert.That(material.IsKeywordEnabled(ImpostorShaderKeywords.RECEIVE_SHADOWS_OFF), Is.EqualTo(!receive));
 
                 // Runtime copies re-derive keywords from properties, so the choice must survive that.
                 var copy = new Material(material);
                 ImpostorMaterialControls.ApplyKeywords(copy);
-                Assert.That(copy.IsKeywordEnabled(ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS), Is.EqualTo(disable));
+                Assert.That(copy.IsKeywordEnabled(ImpostorShaderKeywords.RECEIVE_SHADOWS_OFF), Is.EqualTo(!receive));
                 Object.DestroyImmediate(copy);
             }
             finally
             {
+                Object.DestroyImmediate(material);
+            }
+        }
+
+        [Test]
+        public void LoadingClearsTheRemovedAdditionalLightsFlag()
+        {
+            var settings = ScriptableObject.CreateInstance<ImpostorBakeSettings>();
+            try
+            {
+                JsonUtility.FromJsonOverwrite("{\"OptimizationFlags\":9}", settings);
+                Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorOptimizationFlags.HalfResolutionSurface));
+            }
+            finally
+            {
                 Object.DestroyImmediate(settings);
-                if (material)
-                {
-                    Object.DestroyImmediate(material);
-                }
             }
         }
 
@@ -65,7 +71,6 @@ namespace Impostors.Tests
                 Assert.That(settings.SourceLod, Is.EqualTo(ImpostorSourceLod.LastLod));
                 Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorBakeSettings.DEFAULT_OPTIMIZATIONS));
                 Assert.That(settings.HalfResolutionSurface && settings.CompactDepth && settings.DiscardAdjustmentData, Is.True);
-                Assert.That(settings.DisableImpostorAdditionalLights, Is.False);
 
                 settings.CompactDepth = false;
                 Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorOptimizationFlags.HalfResolutionSurface
@@ -142,6 +147,9 @@ namespace Impostors.Tests
                 Assert.That(impostor.RealtimeShadows, Is.False);
                 far.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
                 Assert.That(impostor.RealtimeShadows, Is.True);
+                impostor.CastShadows = false;
+                Assert.That(impostor.RealtimeShadows, Is.False, "Cast Shadows off overrides LODs that cast.");
+                impostor.CastShadows = true;
                 root.GetComponent<LODGroup>().SetLODs(new LOD[0]);
                 Assert.That(Impostor.CastsRealtimeShadows(root.GetComponent<LODGroup>(), new Renderer[0]), Is.False);
             }
