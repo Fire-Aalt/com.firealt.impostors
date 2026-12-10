@@ -64,6 +64,11 @@ namespace Impostors
             + "something requests them, such as SSAO.")]
         public ImpostorNormalsMode ImpostorNormalsMode = ImpostorNormalsMode.Disabled;
 
+        [Tooltip("Prototype. The depth pass also writes the tree that won each pixel to a 32-bit target, and primed impostors "
+            + "in URP's opaque pass skip the pixels other trees won before reconstructing them. Needs Occluded Depth "
+            + "Rejection, Render Scale 1, a single-sample depth buffer and Impostor Normals Mode Disabled.")]
+        public bool OwnerIds = true;
+
         [Tooltip("Edge length in meters of the square X/Z cells that group impostor instances into chunks. Chunks are "
             + "culled and depth sorted as a whole, so smaller cells cull and order more tightly at the cost of more chunks "
             + "and draw commands. Shared by every impostor renderer; changing it regroups all instances.")]
@@ -223,7 +228,7 @@ namespace Impostors
             renderer.EnqueuePass(_handoffPass);
             if (ownDepth)
             {
-                _depthPass.Setup(_handoffPass, _composite, OcclusionCulling ? _occlusionShader : null);
+                _depthPass.Setup(_handoffPass, _composite, OcclusionCulling ? _occlusionShader : null, OwnerIds);
                 renderer.EnqueuePass(_depthPass);
             }
 

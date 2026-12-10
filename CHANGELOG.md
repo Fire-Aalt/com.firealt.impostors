@@ -8,6 +8,12 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Impostors Renderer Feature › Owner Ids**, on by default. The impostor depth pass also writes which tree won each
+  pixel (a visibility buffer, after Burns and Hunt 2013), and primed impostors in URP's opaque pass skip every 2×2 quad
+  that other trees won before reconstructing it. Before, every tree whose strip covered a pixel reconstructed it fully
+  and only then failed the depth match. Pit benchmark opaque pass at base clocks: 16.9 -> 13.4 ms at the bottom and
+  19.0 -> 16.8 ms at 800 m; the depth pass and the image are unchanged. Needs Occluded Depth Rejection, Render Scale 1,
+  a single-sample depth buffer and Impostor Normals Mode Disabled.
 - **Impostors Renderer Feature › Impostor Normals Mode**, *Disabled* by default. Disabled impostors write depth only:
   effects that need normals, such as SSAO, are not visible at the distances impostors are usually used at. *Auto*
   draws impostor normals whenever URP's prepass writes the normals texture. Where URP's own prepass draws impostors,

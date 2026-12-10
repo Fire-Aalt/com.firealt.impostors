@@ -226,6 +226,30 @@ TEXTURE2D_X_FLOAT(_ImpostorOpaqueDepth);
 #define IMPOSTOR_PREPASS_DEPTH(pixel) LOAD_TEXTURE2D_X(_ImpostorOpaqueDepth,uint2(pixel)).r
 #endif
 #endif
+// Owner IDs (a visibility buffer, after Burns and Hunt 2013). The feature's depth-only pass writes a per-tree key under
+// the hardware depth test, so each pixel ends up holding the key of the tree that won it. Primed forward impostors in
+// URP's opaque pass compare keys before reconstructing: the proxy's rasterized depth lies in front of the surface, so
+// without them every tree whose card covers a pixel reconstructed it fully, only to fail the depth match afterwards.
+#if defined(_IMPOSTOR_OWNER_ID) && ((defined(IMPOSTOR_PREPASS_TEST) && defined(IMPOSTOR_DEPTH_ONLY)) || defined(IMPOSTOR_PRIMED_FORWARD))
+#define IMPOSTOR_OWNER_ID
+// Hashed from the instance's world position, so every pass, LOD level and crossfade copy of a tree agrees. Never zero,
+// the cleared value that marks pixels no impostor won.
+uint ImpostorOwnerKey(){
+ float4x4 m=GetObjectToWorldMatrix();
+ uint key=asuint(m[0][3])*747796405u^asuint(m[1][3])*2891336453u^asuint(m[2][3])*3266489917u;
+ key^=key>>16;key*=2246822519u;key^=key>>13;
+ return key|1u;
+}
+#endif
+#if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PRIMED_FORWARD)
+Texture2D<uint> _ImpostorOwnerId;
+bool ImpostorOwnsPixel(float4 positionCS){return _ImpostorOwnerId.Load(int3(positionCS.xy,0))==ImpostorOwnerKey();}
+// Whole quads only, like ImpostorQuadHidden, which keeps the derivatives of surviving lanes valid.
+bool ImpostorQuadOwnedByOthers(bool owner){
+ float other=owner?0:1;
+ return other>.5&&ddx_fine(other)==0&&ddy_fine(other)==0&&ddx_fine(ddy_fine(other))==0;
+}
+#endif
 // 1 keeps full parallax and frame blending, 0 is the cheapest representation.
 // Driven by the tree's projected diameter at the camera's resolution, so the
 // feature's Render Scale does not change the view at the end of a LOD fade.
@@ -711,7 +735,16 @@ uint ImpostorSampleMask(float coverage,float2 pixel){
 #else
 #define IMPOSTOR_DEPTH SV_DepthGreaterEqual
 #endif
-void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH IMPOSTOR_COVERAGE_OUTPUT){
+#if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PREPASS_TEST)
+// The depth-only pass has no colour target of its own, so the owner key takes its slot.
+#define IMPOSTOR_COLOR_OUTPUT out uint owner:SV_Target
+#else
+#define IMPOSTOR_COLOR_OUTPUT out float4 color:SV_Target
+#endif
+void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT,out float depth:IMPOSTOR_DEPTH IMPOSTOR_COVERAGE_OUTPUT){
+ #if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PREPASS_TEST)
+ float4 color;owner=0;
+ #endif
  #if defined(IMPOSTOR_COVERAGE_MASK)
  coverageMask=~0u;
  #endif
@@ -730,6 +763,13 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
   sceneDepth=ImpostorSceneDepth(v.positionCS);
   if(ImpostorQuadHidden(sceneDepth,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
  }
+ #if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PRIMED_FORWARD)
+ bool ownsPixel=true;
+ [branch]if(primed){
+  ownsPixel=ImpostorOwnsPixel(v.positionCS);
+  if(ImpostorQuadOwnedByOthers(ownsPixel)){color=0;depth=v.positionCS.z;discard;return;}
+ }
+ #endif
  #endif
  #if defined(IMPOSTOR_PREPASS_TEST)
  [branch]if(ImpostorQuadHidden(IMPOSTOR_PREPASS_DEPTH(v.positionCS.xy),v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
@@ -781,6 +821,9 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
  #elif defined(SCENESELECTIONPASS)
  color=float4(_ObjectId,_PassValue,1,1);return;
  #elif defined(IMPOSTOR_DEPTH_ONLY)
+ #if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PREPASS_TEST)
+ owner=ImpostorOwnerKey();
+ #endif
  color=float4(0,0,0,outputCoverage);return;
  #elif defined(IMPOSTOR_NORMALS)
  #if defined(_GBUFFER_NORMALS_OCT)
@@ -795,6 +838,10 @@ void Frag(Varyings v,out float4 color:SV_Target,out float depth:IMPOSTOR_DEPTH I
 
  #if defined(IMPOSTOR_PRIMED_FORWARD)
  [branch]if(primed){
+  #if defined(IMPOSTOR_OWNER_ID)
+  // Lanes of a quad that kept running for a neighbour still lose to the owner of their own pixel.
+  if(!ownsPixel){color=0;discard;return;}
+  #endif
   if(!ImpostorMatchesScene(depth,sceneDepth)){color=0;discard;return;}
   depth=sceneDepth;
  }

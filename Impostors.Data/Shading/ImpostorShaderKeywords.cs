@@ -12,6 +12,12 @@ namespace Impostors.Data
         /// <summary>Enabled by the renderer feature while its depth pass tests and writes the software depth image.</summary>
         public const string DEPTH_IMAGE = "_IMPOSTOR_DEPTH_IMAGE";
 
+        /// <summary>
+        /// Enabled by the renderer feature from its depth pass, which then writes the owner of every pixel, through URP's
+        /// opaque pass, whose primed impostors skip the pixels other trees own before reconstructing them.
+        /// </summary>
+        public const string OWNER_ID = "_IMPOSTOR_OWNER_ID";
+
         public const string SPECULAR_HIGHLIGHTS_OFF = "_SPECULARHIGHLIGHTS_OFF";
         public const string ENVIRONMENT_REFLECTIONS_OFF = "_ENVIRONMENTREFLECTIONS_OFF";
         public const string CAPTURE_ENABLED = "_ImpostorCaptureEnabled";

@@ -70,6 +70,7 @@ Shader "Impostors/Hemi Octahedral" {
  AlphaToMask Off
  Name "ForwardLit" Tags{"LightMode"="UniversalForwardOnly"}
  HLSLPROGRAM
+ #pragma multi_compile_fragment _ _IMPOSTOR_OWNER_ID
  #include_with_pragmas "ImpostorForwardPass.hlsl"
  ENDHLSL
  }
@@ -128,6 +129,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma fragment Frag
  #define IMPOSTOR_PREPASS_TEST
  #pragma multi_compile_fragment _ _IMPOSTOR_DEPTH_IMAGE
+ #pragma multi_compile_fragment _ _IMPOSTOR_OWNER_ID
  #define IMPOSTOR_DEPTH_ONLY
  #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
  #include "ImpostorCore.hlsl"

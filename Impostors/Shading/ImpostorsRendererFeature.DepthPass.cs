@@ -209,7 +209,10 @@ namespace Impostors
             private const int COPY_BITS_SHADER_PASS = 4;
             private const int DEPTH_IMAGE_SLOT = 1;
             private static GlobalKeyword _depthImageKeyword;
+            private static GlobalKeyword _ownerIdKeyword;
             private static bool _depthImageKeywordCreated;
+            private const string OWNER_ID_NAME = "_ImpostorOwnerId";
+            private static readonly int OwnerId = Shader.PropertyToID(OWNER_ID_NAME);
 
             private static readonly ShaderTagId DepthTag = new(ImpostorShaderPasses.PREPASS_DEPTH_LIGHT_MODE);
             private static readonly ShaderTagId DepthNormalsTag = new(ImpostorShaderPasses.PREPASS_DEPTH_NORMALS_LIGHT_MODE);
@@ -228,12 +231,14 @@ namespace Impostors
             private PrepassHandoffPass _handoff;
             private Material _copy;
             private ComputeShader _occlusion;
+            private bool _ownerIds;
 
-            public void Setup(PrepassHandoffPass handoff, Material copy, ComputeShader occlusion)
+            public void Setup(PrepassHandoffPass handoff, Material copy, ComputeShader occlusion, bool ownerIds)
             {
                 _handoff = handoff;
                 _copy = copy;
                 _occlusion = occlusion;
+                _ownerIds = ownerIds;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
@@ -262,6 +267,24 @@ namespace Impostors
                 {
                     _depthImageKeywordCreated = true;
                     _depthImageKeyword = GlobalKeyword.Create(ImpostorShaderKeywords.DEPTH_IMAGE);
+                    _ownerIdKeyword = GlobalKeyword.Create(ImpostorShaderKeywords.OWNER_ID);
+                }
+
+                // Owner IDs serve primed impostors only, which shade at camera resolution. They take colour attachment 0, so
+                // they are left out while impostors draw normals there; the software depth image keeps random-access slot 1.
+                TextureHandle owners = TextureHandle.nullHandle;
+                TextureDesc depthDescriptor = graph.GetTextureDesc(depth);
+                if (_ownerIds && primed && image && !writeNormals && depthDescriptor.msaaSamples == MSAASamples.None
+                    && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt, GraphicsFormatUsage.Render))
+                {
+                    TextureDesc ownerDescriptor = depthDescriptor;
+                    ownerDescriptor.name = OWNER_ID_NAME;
+                    ownerDescriptor.format = GraphicsFormat.R32_UInt;
+                    ownerDescriptor.bindTextureMS = false;
+                    ownerDescriptor.clearBuffer = true;
+                    ownerDescriptor.clearColor = Color.clear;
+                    ownerDescriptor.filterMode = FilterMode.Point;
+                    owners = graph.CreateTexture(ownerDescriptor);
                 }
 
                 TextureHandle opaqueDepth = TextureHandle.nullHandle;
@@ -295,7 +318,7 @@ namespace Impostors
                 }
 
                 AddDrawPass(graph, new RendererListParams(rendering.cullResults, drawing, filtering), depth,
-                    writeNormals ? normals : TextureHandle.nullHandle, testDepth, !primed, image);
+                    writeNormals ? normals : owners, testDepth, !primed, image, owners.IsValid());
 
                 if (primed)
                 {
@@ -384,13 +407,15 @@ namespace Impostors
                     Blitter.BlitTexture(context.cmd, pass.Source, new Vector4(1, 1, 0, 0), pass.Material, pass.ShaderPass));
             }
 
+            /// <param name="color">Normals, or the owner IDs when <paramref name="owners"/> is set.</param>
             private static void AddDrawPass(RenderGraph graph, RendererListParams parameters, TextureHandle depth,
-                TextureHandle normals, TextureHandle opaqueDepth, bool depthIsTexture, bool image)
+                TextureHandle color, TextureHandle opaqueDepth, bool depthIsTexture, bool image, bool owners)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(DRAW_PASS_NAME, out DrawData draw);
                 draw.Renderers = graph.CreateRendererList(parameters);
                 draw.OpaqueDepth = opaqueDepth;
                 draw.Image = image;
+                draw.Owners = owners;
                 builder.UseRendererList(draw.Renderers);
                 if (image)
                 {
@@ -401,10 +426,10 @@ namespace Impostors
                     builder.UseTexture(opaqueDepth);
                 }
 
-                if (normals.IsValid())
+                if (color.IsValid())
                 {
-                    builder.SetRenderAttachment(normals, 0);
-                    builder.SetGlobalTextureAfterPass(normals, CameraNormalsTexture);
+                    builder.SetRenderAttachment(color, 0);
+                    builder.SetGlobalTextureAfterPass(color, owners ? OwnerId : CameraNormalsTexture);
                 }
 
                 builder.SetRenderAttachmentDepth(depth);
@@ -424,6 +449,8 @@ namespace Impostors
                     }
 
                     cmd.SetKeyword(_depthImageKeyword, pass.Image);
+                    // Stays enabled through URP's opaque pass, which reads the IDs; the scene depth reset disables it.
+                    cmd.SetKeyword(_ownerIdKeyword, pass.Owners);
                     cmd.DrawRendererList(pass.Renderers);
                     cmd.SetKeyword(_depthImageKeyword, false);
                     cmd.SetGlobalFloat(OwnsPrepass, 0);
@@ -460,6 +487,7 @@ namespace Impostors
                 public RendererListHandle Renderers;
                 public TextureHandle OpaqueDepth;
                 public bool Image;
+                public bool Owners;
             }
         }
     
@@ -479,7 +507,9 @@ namespace Impostors
                     context.cmd.SetGlobalFloat(SceneDepthTest, 0);
                     context.cmd.SetGlobalFloat(DepthPrimed, 0);
                     context.cmd.SetGlobalFloat(FarThinningId, 0);
-                    DisableInstanceState(CommandBufferHelpers.GetNativeCommandBuffer(context.cmd));
+                    CommandBuffer cmd = CommandBufferHelpers.GetNativeCommandBuffer(context.cmd);
+                    DisableInstanceState(cmd);
+                    cmd.DisableKeyword(GlobalKeyword.Create(ImpostorShaderKeywords.OWNER_ID));
                 });
             }
 
