@@ -2,6 +2,7 @@
 #pragma kernel CameraAll
 #pragma kernel LightVisible
 #pragma kernel LightAll
+#pragma kernel FrameTable
 
 // Writes the view state that impostor passes would otherwise rebuild at every proxy vertex: the selected view frames,
 // their grid position, detail and the sun's self-shadow frames. Camera kernels serve the camera passes, light kernels
@@ -35,6 +36,13 @@ float _Frames;
 float _DetailFullPixels;
 float _DetailReducedPixels;
 float _SingleViewAtLowestDetail;
+
+// FrameTable: the prototype's view rows (ImpostorFrameRows), three per frame from _FrameTableOffset frames on.
+RWStructuredBuffer<float4> _FrameTable;
+Texture2D<float4> _FrameRectangles;
+float _HasFrameRectangles;
+float _Border;
+uint _FrameTableOffset;
 
 #define STATE_STRIDE 2
 #define SLOT_MASK 0x00ffffffu
@@ -124,3 +132,18 @@ void LightVisible(uint id : SV_DispatchThreadID) { id += _First; if (id < _Count
 
 [numthreads(64, 1, 1)]
 void LightAll(uint id : SV_DispatchThreadID) { id += _First; if (id < _Count) BuildLight(id); }
+
+// Mirrors ImpostorCore.hlsl's LoadViewRectangle, then builds the rows every pixel used to rebuild per view.
+[numthreads(64, 1, 1)]
+void FrameTable(uint id : SV_DispatchThreadID)
+{
+    id += _First;
+    if (id >= _Count) return;
+    float4 rect = _HasFrameRectangles > .5 ? _FrameRectangles.Load(int3(id, 0, 0))
+        : float4(1 - 2 * _Border, 1 - 2 * _Border, _Border, _Border);
+    ImpostorFrameRows rows = ImpostorBuildFrameRows(id, rect, _Frames, _CaptureCenter.xyz, _CaptureRadius);
+    uint i = (_FrameTableOffset + id) * 3;
+    _FrameTable[i] = rows.u;
+    _FrameTable[i + 1] = rows.v;
+    _FrameTable[i + 2] = rows.d;
+}

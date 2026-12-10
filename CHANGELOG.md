@@ -60,6 +60,15 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Impostor views read their atlas mapping from a per-prototype frame table (three rows per frame, written by the
+  instance state compute) instead of fetching the frame rectangle and rebuilding the frame's octahedral direction and
+  basis at every pixel. The per-pixel atlas size query is gone: the coverage mip clamp never depended on the atlas
+  width. With **Single view at lowest detail**, the vertex stage also hands those trees their plane hit as one
+  perspective-interpolated float4 (u*W, v*W, W, D, all affine in the proxy position, so exact), and their pixels skip
+  the frame lookup and ray-plane setup. Benchmarks at base clocks, depth / impostor shading: valley top-down (850k
+  trees, far thinning off) 6.17 / 9.54 -> 5.56 / 7.82 ms, frame 19.2 -> 17.0 ms; pit bottom 12.32 / 6.70 -> 10.53 /
+  6.00 ms; pit 800 m 8.98 / 9.44 -> 7.13 / 8.17 ms. Images match within rounding (0.4% of pixels at 800 m, 98% of them
+  within 2 levels).
 - **Impostor material › Single view at lowest detail** now also keeps only the self-shadow volume's heaviest sun
   frame, so trees at the lowest detail sample the volume once instead of blending three frames. The instance state
   compute now applies the view weights' detail focus and this pick once per instance, so impostor passes no longer

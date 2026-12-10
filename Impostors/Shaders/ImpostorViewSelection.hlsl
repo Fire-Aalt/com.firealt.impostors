@@ -11,6 +11,22 @@ float2 HemiEncode(float3 d){d/=dot(abs(d),1);return float2(d.x+d.z,d.x-d.z)*.5+.
 float3 HemiDecode(float2 uv){float2 p=uv*2-1;float x=(p.x+p.y)*.5,z=(p.x-p.y)*.5;return normalize(float3(x,1-abs(x)-abs(z),z));}
 void FrameBasis(float3 d,out float3 r,out float3 u){r=normalize(cross(d,abs(d.y)>.999?float3(0,0,1):float3(0,1,0)));u=cross(r,d);}
 
+// A view frame's atlas mapping as three rows. A point x on the frame's plane, in object space, samples the atlas at
+// float2(dot(x,u.xyz)+u.w,dot(x,v.xyz)+v.w); d.xyz is the frame's direction and d.w=dot(center,d), so a ray from o along
+// r reaches the plane at t=(d.w-dot(o,d.xyz))/dot(r,d.xyz). Built per pixel from the rectangle, or once per frame into
+// ImpostorInstanceState.compute's frame table.
+struct ImpostorFrameRows{float4 u,v,d;};
+ImpostorFrameRows ImpostorBuildFrameRows(float frame,float4 rect,float framesPerAxis,float3 center,float radius){
+ float3 d=HemiDecode(float2(fmod(frame,framesPerAxis),floor(frame/framesPerAxis))/(framesPerAxis-1));
+ float3 right,up;FrameBasis(d,right,up);
+ float2 scale=rect.xy/(radius*2);float3 ru=right*scale.x,rv=up*scale.y;
+ ImpostorFrameRows rows;
+ rows.u=float4(ru,.5*rect.x+rect.z-dot(center,ru));rows.v=float4(rv,.5*rect.y+rect.w-dot(center,rv));
+ rows.d=float4(d,dot(center,d));
+ return rows;
+}
+float2 ImpostorFrameUV(ImpostorFrameRows rows,float3 x){return float2(dot(x,rows.u.xyz)+rows.u.w,dot(x,rows.v.xyz)+rows.v.w);}
+
 // A selection is one triangle of the view grid: its lower-left cell and which half of that cell it covers (upper: 1 or
 // 0). The half is a float rather than a bool, because DXC's SPIR-V legalization crashes on bool out parameters here.
 float3 ImpostorCellFrames(float cell,float upper,float framesPerAxis)

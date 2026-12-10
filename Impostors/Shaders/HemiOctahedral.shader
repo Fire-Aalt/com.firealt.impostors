@@ -36,6 +36,7 @@ Shader "Impostors/Hemi Octahedral" {
  [HideInInspector] _ImpostorStencilWriteMask("Stencil write mask",Float)=0
  [ToggleOff(_IMPOSTOR_RECEIVE_SHADOWS_OFF)] _ImpostorReceiveShadows("Receive shadows",Float)=1
  [HideInInspector] _ImpostorStateOffset("Instance state offset",Float)=0
+ [HideInInspector] _ImpostorFrameTableOffset("Frame table offset",Float)=0
  _DetailFullPixels("Full detail above (px)",Range(0,1024))=160
  _DetailReducedPixels("Lowest detail below (px)",Range(0,1024))=64
  [ToggleUI] _SingleViewAtLowestDetail("Single view at lowest detail",Float)=0

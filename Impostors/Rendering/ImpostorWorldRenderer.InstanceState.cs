@@ -51,9 +51,15 @@ namespace Impostors
         private static readonly int MainLightDirectionId = Shader.PropertyToID("_MainLightDirectionWS");
         private static readonly int ProjectionScaleId = Shader.PropertyToID("_ProjectionScale");
         private static readonly int GlobalProjectionScaleId = Shader.PropertyToID("_ImpostorProjectionScale");
+        private static readonly int FrameTableId = Shader.PropertyToID("_ImpostorFrameTable");
+        private static readonly int KernelFrameTableId = Shader.PropertyToID("_FrameTable");
+        private static readonly int FrameTableOffsetId = Shader.PropertyToID("_ImpostorFrameTableOffset");
+        private static readonly int KernelFrameTableOffsetId = Shader.PropertyToID("_FrameTableOffset");
+        private const int FRAME_ROWS = 3;
 
         private static GraphicsBuffer _cameraState;
         private static GraphicsBuffer _lightState;
+        private static GraphicsBuffer _frameTable;
         private static ComputeShader _stateShader;
         private static StateKernels _kernels;
 
@@ -85,6 +91,7 @@ namespace Impostors
             public int CameraAll;
             public int LightVisible;
             public int LightAll;
+            public int FrameTable;
         }
 
         /// <summary>For tests and comparisons: draws every view with the per-vertex path.</summary>
@@ -108,6 +115,7 @@ namespace Impostors
                             CameraAll = _stateShader.FindKernel("CameraAll"),
                             LightVisible = _stateShader.FindKernel("LightVisible"),
                             LightAll = _stateShader.FindKernel("LightAll"),
+                            FrameTable = _stateShader.FindKernel("FrameTable"),
                         };
                     }
                 }
@@ -223,6 +231,7 @@ namespace Impostors
             }
 
             int total = 0;
+            int frames = 0;
             foreach (ImpostorWorldRenderer renderer in LiveRenderers)
             {
                 if (renderer.HasInstanceState)
@@ -233,12 +242,16 @@ namespace Impostors
                     for (int p = 0; p < renderer._stateMaterials.Count; p++)
                     {
                         total += renderer._capacities[p];
+                        frames += FrameCount(renderer._stateMaterials[p]);
                     }
                 }
             }
 
             EnsureStateBuffer(ref _cameraState, "Impostor camera state", total);
             EnsureStateBuffer(ref _lightState, "Impostor light state", total);
+            EnsureFrameTable(frames);
+            cmd.SetComputeBufferParam(shader, _kernels.FrameTable, KernelFrameTableId, _frameTable);
+
             cmd.SetComputeIntParam(shader, ReservedBytesId, RESERVED_INSTANCE_BYTES);
             cmd.SetComputeVectorParam(shader, CameraPositionId, new Vector4(view.CameraPosition.x, view.CameraPosition.y,
                 view.CameraPosition.z, view.Orthographic ? 1 : 0));
@@ -250,11 +263,12 @@ namespace Impostors
             cmd.SetComputeBufferParam(shader, _kernels.LightAll, StateId, _lightState);
 
             int offset = 0;
+            int frameOffset = 0;
             foreach (ImpostorWorldRenderer renderer in LiveRenderers)
             {
                 if (renderer.HasInstanceState)
                 {
-                    renderer.DispatchRenderer(cmd, shader, view, ref offset);
+                    renderer.DispatchRenderer(cmd, shader, view, ref offset, ref frameOffset);
                 }
 
                 // Each culling call's ranges serve exactly one camera, so a later camera never replays them.
@@ -266,30 +280,32 @@ namespace Impostors
 
             cmd.SetGlobalBuffer(CameraStateId, _cameraState);
             cmd.SetGlobalBuffer(LightStateId, _lightState);
+            cmd.SetGlobalBuffer(FrameTableId, _frameTable);
             return true;
         }
 
-        private void DispatchRenderer(CommandBuffer cmd, ComputeShader shader, in InstanceStateView view, ref int offset)
+        private void DispatchRenderer(CommandBuffer cmd, ComputeShader shader, in InstanceStateView view, ref int offset,
+            ref int frameOffset)
         {
             for (int p = 0; p < _stateMaterials.Count; p++)
             {
                 int capacity = _capacities[p];
                 Material[] materials = _stateMaterials[p];
+                int frames = FrameCount(materials);
                 if (materials == null || capacity == 0)
                 {
                     offset += capacity;
+                    frameOffset += frames;
                     continue;
                 }
 
+                Material source = materials[0];
                 foreach (Material material in materials)
                 {
-                    if (material.GetFloat(StateOffsetId) != offset)
-                    {
-                        material.SetFloat(StateOffsetId, offset);
-                    }
+                    SetIfChanged(material, StateOffsetId, offset);
+                    SetIfChanged(material, FrameTableOffsetId, frameOffset);
                 }
 
-                Material source = materials[0];
                 bool selfShadow = view.HasMainLight && source.IsKeywordEnabled(ImpostorShaderKeywords.SELF_SHADOW_VOLUME);
                 Vector3 light = view.MainLightDirection;
                 cmd.SetComputeVectorParam(shader, MainLightDirectionId, new Vector4(light.x, light.y, light.z, selfShadow ? 1 : 0));
@@ -299,6 +315,16 @@ namespace Impostors
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.DetailFullPixels, source.GetFloat(ImpostorShaderProperties.DetailFullPixels));
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.DetailReducedPixels, source.GetFloat(ImpostorShaderProperties.DetailReducedPixels));
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.SingleViewAtLowestDetail, source.GetFloat(ImpostorShaderProperties.SingleViewAtLowestDetail));
+                // The frame rows are cheap (one thread per frame) and follow rebakes without any bookkeeping.
+                Texture rectangles = source.GetTexture(ImpostorShaderProperties.FrameRectangles);
+                cmd.SetComputeTextureParam(shader, _kernels.FrameTable, ImpostorShaderProperties.FrameRectangles,
+                    rectangles ? rectangles : Texture2D.blackTexture);
+                cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.HasFrameRectangles,
+                    rectangles ? source.GetFloat(ImpostorShaderProperties.HasFrameRectangles) : 0);
+                cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.Border, source.GetFloat(ImpostorShaderProperties.Border));
+                cmd.SetComputeIntParam(shader, KernelFrameTableOffsetId, frameOffset);
+                Dispatch(cmd, shader, _kernels.FrameTable, frames);
+
                 cmd.SetComputeIntParam(shader, CapacityId, capacity);
                 cmd.SetComputeIntParam(shader, KernelStateOffsetId, offset);
                 GraphicsBuffer instances = _buffers[p];
@@ -311,7 +337,35 @@ namespace Impostors
                 }
 
                 offset += capacity;
+                frameOffset += frames;
             }
+        }
+
+        private static int FrameCount(Material[] materials)
+        {
+            float frames = materials != null && materials.Length > 0 && materials[0] ? materials[0].GetFloat(ImpostorShaderProperties.Frames) : 0;
+            return Mathf.Max(0, Mathf.RoundToInt(frames * frames));
+        }
+
+        private static void SetIfChanged(Material material, int id, float value)
+        {
+            if (material.GetFloat(id) != value)
+            {
+                material.SetFloat(id, value);
+            }
+        }
+
+        private static void EnsureFrameTable(int frames)
+        {
+            int rows = Mathf.Max(1, frames) * FRAME_ROWS;
+            if (_frameTable != null && _frameTable.count >= rows)
+            {
+                return;
+            }
+
+            _frameTable?.Release();
+            _frameTable = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.CeilToInt(rows * STATE_GROWTH),
+                sizeof(float) * 4) { name = "Impostor frame table" };
         }
 
         private static void DispatchView(CommandBuffer cmd, ComputeShader shader, int prototype, GraphicsBuffer instances,
@@ -371,6 +425,8 @@ namespace Impostors
             _cameraState = null;
             _lightState?.Release();
             _lightState = null;
+            _frameTable?.Release();
+            _frameTable = null;
         }
     }
 }

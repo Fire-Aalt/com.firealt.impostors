@@ -48,6 +48,8 @@ float _SubsurfaceScatteringStrength, _SubsurfaceScatteringRoughness, _Subsurface
 float _ShadowReceiverBias;
 float _ImpostorLiveShadows;
 float _ImpostorStateOffset;
+// Set with the state offset: the prototype's first frame in _ImpostorFrameTable.
+float _ImpostorFrameTableOffset;
 float4 _StripPixels, _StripDistances, _StripRowCounts;
 float _StripElevation;
 // Far thinning: x min and y max distance, y 0 when off, z share kept beyond y (ImpostorDefinition.FarThinningDistances).
@@ -98,6 +100,9 @@ float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(
 #if defined(_IMPOSTOR_INSTANCE_STATE) && defined(DOTS_INSTANCING_ON) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS) && !(defined(IMPOSTOR_SHADOW) && defined(_CASTING_PUNCTUAL_LIGHT_SHADOW))
 #define IMPOSTOR_USE_STATE
 #endif
+#if defined(IMPOSTOR_USE_STATE) && defined(IMPOSTOR_CAMERA_DETAIL)
+#define IMPOSTOR_SINGLE_VARYING
+#endif
 struct Attributes{float3 positionOS:POSITION;UNITY_VERTEX_INPUT_INSTANCE_ID};
 // Use pixel-center rays in every pass. Centroid interpolation moves the ray
 // between MSAA samples on internal proxy edges, changing distant coverage when
@@ -105,6 +110,10 @@ struct Attributes{float3 positionOS:POSITION;UNITY_VERTEX_INPUT_INSTANCE_ID};
 // Conservative depth requires centroid SV_Position on D3D. The independent
 // object-space varying remains at pixel center for projection and texture reads.
 struct Varyings{linear noperspective centroid float4 positionCS:SV_POSITION;float3 positionOS:TEXCOORD0;
+#if defined(IMPOSTOR_SINGLE_VARYING)
+// Single View: the only frame's plane hit as (u*W, v*W, W, D), see ImpostorSingleViewVarying.
+float4 singleView:TEXCOORD1;
+#endif
 #if !defined(IMPOSTOR_USE_STATE)
 nointerpolation float3 originOS:TEXCOORD1;nointerpolation float3 directionOS:TEXCOORD2;nointerpolation float3 frames:TEXCOORD3;nointerpolation float3 weights:TEXCOORD4;nointerpolation float4 rect0:TEXCOORD5;nointerpolation float4 rect1:TEXCOORD6;nointerpolation float4 rect2:TEXCOORD7;
 #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
@@ -306,6 +315,9 @@ float3 ImpostorFocusSunFrames(float3 weights,float detail){
 }
 #endif
 struct ImpostorInstanceView{float3 originOS,directionOS,frames,weights;float4 rect0,rect1,rect2;float detail,hue;
+#if defined(IMPOSTOR_SINGLE_VARYING)
+float4 singleView;
+#endif
 #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
 ImpostorSelfShadowVaryings selfShadow;
 #endif
@@ -326,6 +338,14 @@ StructuredBuffer<uint4> _ImpostorInstanceState;
 #define IMPOSTOR_STATE_PARALLEL (1u<<30)
 #define IMPOSTOR_STATE_SUN (1u<<31)
 uint ImpostorStateIndex(){return ((uint)_ImpostorStateOffset+GetDOTSInstanceIndex())*2;}
+// Every prototype's frame rows, three per frame, written by ImpostorInstanceState.compute. They replace a rectangle fetch
+// plus the frame's octahedral decode and basis at every pixel of every view.
+StructuredBuffer<float4> _ImpostorFrameTable;
+ImpostorFrameRows LoadFrameRows(float frame){
+ uint i=((uint)_ImpostorFrameTableOffset+(uint)frame)*3;
+ ImpostorFrameRows rows;rows.u=_ImpostorFrameTable[i];rows.v=_ImpostorFrameTable[i+1];rows.d=_ImpostorFrameTable[i+2];
+ return rows;
+}
 // The viewer an instance's state describes, for the quad proxy's orientation.
 void LoadInstanceViewer(out float3 originOS,out float3 directionOS){
  uint4 s0=IMPOSTOR_STATE_BUFFER[ImpostorStateIndex()];
@@ -344,9 +364,8 @@ ImpostorInstanceView LoadInstanceView(uint4 s0,uint4 s1){
  // Camera state already holds the detail-focused weights (ImpostorInstanceState.compute); light state is unfocused.
  iv.weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w));
  // Views without weight are never sampled, and at low detail most instances keep one or two.
- [branch]if(iv.weights.x>0)iv.rect0=LoadViewRectangle(iv.frames.x);
- [branch]if(iv.weights.y>0)iv.rect1=LoadViewRectangle(iv.frames.y);
- [branch]if(iv.weights.z>0)iv.rect2=LoadViewRectangle(iv.frames.z);
+ // Views read their rows from the frame table when they are prepared (ImpostorViewRows), which keeps them out of the
+ // registers until then.
  #if defined(_IMPOSTOR_COLOR_ADJUSTMENTS)
  iv.hue=ImpostorHueSeed(TransformObjectToWorld(float3(0,0,0)));
  #endif
@@ -474,6 +493,26 @@ bool ImpostorThinnedOut(){
  return dot(offset,offset)>vanish*vanish;
 }
 #endif
+#if defined(IMPOSTOR_SINGLE_VARYING)
+// A Single View instance's plane hit, from the vertex stage. With q the unnormalized ray (P-O for perspective, the view
+// direction for parallel rays), W=dot(q,d) and D=d.w-dot(origin,d): the hit is origin+q*D/W, and W, D and uv*W are all
+// affine in the proxy position P, so perspective-correct interpolation reproduces them exactly. One divide per pixel
+// then replaces the frame rows' fetch, which waited on the state, and the ray-plane setup. Lowest detail skips the
+// parallax correction, which is the only other use of the rows.
+float4 ImpostorSingleViewVarying(float3 positionOS){
+ [branch]if(_SingleViewAtLowestDetail<=.5)return 0;
+ uint4 s0,s1;LoadInstanceState(s0,s1);
+ [branch]if(asfloat(s1.z)>0)return 0;
+ float3 weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w)),frames=ImpostorUnpackFrames(s0.w,_Frames);
+ ImpostorFrameRows rows=LoadFrameRows(weights.x>0?frames.x:weights.y>0?frames.y:frames.z);
+ bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
+ float3 q=parallel?asfloat(s0.xyz):positionOS-asfloat(s0.xyz);
+ float3 origin=parallel?positionOS-q*(_CaptureRadius*4):asfloat(s0.xyz);
+ float w=dot(q,rows.d.xyz),d=rows.d.w-dot(origin,rows.d.xyz);
+ float2 uv=ImpostorFrameUV(rows,origin+q*(d/w));
+ return float4(uv*w,w,d);
+}
+#endif
 Varyings Vert(Attributes v){
  Varyings o=(Varyings)0;UNITY_SETUP_INSTANCE_ID(v);UNITY_TRANSFER_INSTANCE_ID(v,o);UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
  #if defined(IMPOSTOR_THINNING)
@@ -490,6 +529,9 @@ Varyings Vert(Attributes v){
   float3 corner;
   if(!ImpostorStripCorner(v.positionOS,originOS,directionOS,IMPOSTOR_STATE_BUFFER[ImpostorStateIndex()].w&32767u,corner)){o.positionCS=0;return o;}
   o.positionOS=corner;o.positionCS=TransformObjectToHClip(o.positionOS);
+  #if defined(IMPOSTOR_SINGLE_VARYING)
+  o.singleView=ImpostorSingleViewVarying(corner);
+  #endif
  }
  #ifdef IMPOSTOR_SHADOW
  o.positionCS=ApplyShadowClamping(o.positionCS);
@@ -551,7 +593,16 @@ float3 geometricNormalOS;half metallic,specularWorkflow;
 // Per-view state lives in this struct and the views are expanded by hand: arrays indexed in loops with
 // conditional writes compile to indexable temps, which HLSLcc turns into function-scope arrays that NVIDIA
 // keeps in per-thread scratch memory. That made every fragment several times more expensive.
-struct ImpostorView{float frame,weight;float2 uv,uvDx,uvDy,corrected;float3 right,up;float4 rect;float denominator,time;half4 color;float hitTime,valid,coverageScale;};
+// rowU and rowV are the frame rows' u and v, which the parallax correction reuses.
+struct ImpostorView{float frame,weight;float2 uv,uvDx,uvDy,corrected;float4 rowU,rowV;float denominator,time;half4 color;float hitTime,valid,coverageScale;};
+// A view's rows: from the frame table with instance state, otherwise rebuilt from the rectangle the vertex stage loaded.
+ImpostorFrameRows ImpostorViewRows(float frame,float4 rect){
+ #if defined(IMPOSTOR_USE_STATE)
+ return LoadFrameRows(frame);
+ #else
+ return ImpostorBuildFrameRows(frame,rect,_Frames,_CaptureCenter.xyz,_CaptureRadius);
+ #endif
+}
 // The baker keeps each mip's alpha-test coverage, but a frame only a few texels across cannot hold a partial silhouette:
 // at a 0.5 cutoff its 2x2 and 1x1 levels round a 40% tree down to nothing, so forests of one or two pixel trees lost
 // close to half their canopy and turned see-through. Coverage reads stop at the mip where a frame still spans this
@@ -559,22 +610,33 @@ struct ImpostorView{float frame,weight;float2 uv,uvDx,uvDy,corrected;float3 righ
 // coverage right on average. Shading attributes keep the full mip chain.
 #define IMPOSTOR_COVERAGE_TEXELS 16
 // Width of the base array, queried once per fragment: the compiler kept one size query per view.
-static float ImpostorBaseWidth;
+// The atlas width cancels: a footprint of f texels on a w-texel atlas is f/w in UV units, and the scale is w/(T*f).
 float ImpostorCoverageGradientScale(float2 uvDx,float2 uvDy){
- float width=ImpostorBaseWidth;
- float footprint=max(length(uvDx),length(uvDy))*width;
- return min(1,width/(IMPOSTOR_COVERAGE_TEXELS*max(footprint,1e-6)));
+ return min(1,1/(IMPOSTOR_COVERAGE_TEXELS*max(max(length(uvDx),length(uvDy)),1e-10)));
 }
-ImpostorView PrepareView(float frame,float weight,float4 rect,float3 origin,float3 ray){
- ImpostorView view=(ImpostorView)0;view.frame=frame;view.weight=weight;view.rect=rect;
- float3 d=HemiDecode(float2(fmod(frame,_Frames),floor(frame/_Frames))/(_Frames-1));FrameBasis(d,view.right,view.up);
- float denominator=dot(ray,d);view.denominator=abs(denominator)<.0001?-.0001:denominator;
- view.time=dot(_CaptureCenter.xyz-origin,d)/view.denominator;
- float3 p=origin+ray*view.time-_CaptureCenter.xyz;
- view.uv=(float2(dot(p,view.right),dot(p,view.up))/(_CaptureRadius*2)+.5)*rect.xy+rect.zw;
+ImpostorView PrepareViewRows(float frame,float weight,ImpostorFrameRows rows,float3 origin,float3 ray){
+ ImpostorView view=(ImpostorView)0;view.frame=frame;view.weight=weight;view.rowU=rows.u;view.rowV=rows.v;
+ float denominator=dot(ray,rows.d.xyz);view.denominator=abs(denominator)<.0001?-.0001:denominator;
+ view.time=(rows.d.w-dot(origin,rows.d.xyz))/view.denominator;
+ view.uv=ImpostorFrameUV(rows,origin+ray*view.time);
  view.uvDx=ddx(view.uv);view.uvDy=ddy(view.uv);
  view.coverageScale=ImpostorCoverageGradientScale(view.uvDx,view.uvDy);
  return view;
+}
+#if defined(IMPOSTOR_SINGLE_VARYING)
+// rayLength: |P-O| for perspective rays, 1 for parallel ones, whose q is already a unit vector.
+ImpostorView PrepareSingleView(float frame,float weight,float4 hit,float rayLength){
+ ImpostorView view=(ImpostorView)0;view.frame=frame;view.weight=weight;
+ float denominator=hit.z/rayLength;view.denominator=abs(denominator)<.0001?-.0001:denominator;
+ view.time=hit.w/view.denominator;
+ view.uv=hit.xy/hit.z;
+ view.uvDx=ddx(view.uv);view.uvDy=ddy(view.uv);
+ view.coverageScale=ImpostorCoverageGradientScale(view.uvDx,view.uvDy);
+ return view;
+}
+#endif
+ImpostorView PrepareView(float frame,float weight,float4 rect,float3 origin,float3 ray){
+ return PrepareViewRows(frame,weight,ImpostorViewRows(frame,rect),origin,ray);
 }
 #if defined(IMPOSTOR_COVERAGE_MASK)
 // Like URP's SharpenAlphaStrict, coverage ramps across fwidth(alpha) around the cutoff. A tree a pixel or two wide
@@ -598,8 +660,8 @@ void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,in
  float2 uv=view.uv;float surfaceDepth=depth;
  [branch]if(detail>0){
   float t=view.time+((depth*2-1)*_CaptureRadius)/view.denominator;
-  float3 p=origin+ray*t-_CaptureCenter.xyz;
-  float2 corrected=(float2(dot(p,view.right),dot(p,view.up))/(_CaptureRadius*2)+.5)*view.rect.xy+view.rect.zw;
+  float3 x=origin+ray*t;
+  float2 corrected=float2(dot(x,view.rowU.xyz)+view.rowU.w,dot(x,view.rowV.xyz)+view.rowV.w);
   uv=lerp(uv,corrected,detail);
   // Depth at the corrected colour sample reconstructs that surface, rather than
   // the unrelated texel used to calculate the single UV correction.
@@ -654,13 +716,20 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  float2 proxyInterval=ImpostorViewRay(positionOS,iv,origin,ray);
  positionOS=origin+ray*max(proxyInterval.x,0);
  Hit h=(Hit)0;float weight=0;float distance=0;float nearestHit=1e20;
- {uint width,height,elements;_BaseArray.GetDimensions(width,height,elements);ImpostorBaseWidth=width;}
  ImpostorView view0=(ImpostorView)0,view1=(ImpostorView)0,view2=(ImpostorView)0;
  // A view without weight is skipped whole. Weights belong to the instance, so every lane of a pixel quad takes the same
  // branch and the derivatives inside PrepareView stay defined. In the pit this saved about 5% of the GPU frame.
+ #if defined(IMPOSTOR_SINGLE_VARYING)
+ [branch]if(_SingleViewAtLowestDetail>.5&&iv.detail<=0)
+  view0=PrepareSingleView(iv.weights.x>0?iv.frames.x:iv.weights.y>0?iv.frames.y:iv.frames.z,
+   iv.weights.x+iv.weights.y+iv.weights.z,iv.singleView,dot(iv.directionOS,iv.directionOS)>.5?1:proxyInterval.x);
+ else
+ #endif
+ {
  [branch]if(iv.weights.x>0)view0=PrepareView(iv.frames.x,iv.weights.x,iv.rect0,origin,ray);
  [branch]if(iv.weights.y>0)view1=PrepareView(iv.frames.y,iv.weights.y,iv.rect1,origin,ray);
  [branch]if(iv.weights.z>0)view2=PrepareView(iv.frames.z,iv.weights.z,iv.rect2,origin,ray);
+ }
  SampleView(view0,origin,ray,iv.detail,h,nearestHit);
  SampleView(view1,origin,ray,iv.detail,h,nearestHit);
  SampleView(view2,origin,ray,iv.detail,h,nearestHit);
@@ -828,6 +897,9 @@ void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT IMPOSTOR_DEPTH_OUTPUT IMPOSTOR_COVERA
  #endif
  #if defined(IMPOSTOR_USE_STATE)
  ImpostorInstanceView iv=LoadInstanceView(state0,state1);
+ #if defined(IMPOSTOR_SINGLE_VARYING)
+ iv.singleView=v.singleView;
+ #endif
  #else
  ImpostorInstanceView iv=ImpostorGetView(v);
  #endif
