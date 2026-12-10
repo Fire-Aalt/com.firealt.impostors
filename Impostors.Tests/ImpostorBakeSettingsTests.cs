@@ -48,12 +48,12 @@ namespace Impostors.Tests
         }
 
         [Test]
-        public void LoadingClearsTheRemovedAdditionalLightsFlag()
+        public void LoadingClearsTheRemovedCompactDepthAndAdditionalLightsFlags()
         {
             var settings = ScriptableObject.CreateInstance<ImpostorBakeSettings>();
             try
             {
-                JsonUtility.FromJsonOverwrite("{\"OptimizationFlags\":9}", settings);
+                JsonUtility.FromJsonOverwrite("{\"OptimizationFlags\":11}", settings);
                 Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorOptimizationFlags.HalfResolutionSurface));
             }
             finally
@@ -70,11 +70,10 @@ namespace Impostors.Tests
             {
                 Assert.That(settings.SourceLod, Is.EqualTo(ImpostorSourceLod.LastLod));
                 Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorBakeSettings.DEFAULT_OPTIMIZATIONS));
-                Assert.That(settings.HalfResolutionSurface && settings.CompactDepth && settings.DiscardAdjustmentData, Is.True);
+                Assert.That(settings.HalfResolutionSurface && settings.DiscardAdjustmentData, Is.True);
 
-                settings.CompactDepth = false;
-                Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorOptimizationFlags.HalfResolutionSurface
-                    | ImpostorOptimizationFlags.DiscardAdjustmentData));
+                settings.HalfResolutionSurface = false;
+                Assert.That(settings.OptimizationFlags, Is.EqualTo(ImpostorOptimizationFlags.DiscardAdjustmentData));
             }
             finally
             {
@@ -85,7 +84,7 @@ namespace Impostors.Tests
         [TestCase(0, 0, 0, 1, ImpostorSourceLod.Lod0, ImpostorOptimizationFlags.None)]
         [TestCase(2, 1, 0, 0, ImpostorSourceLod.LastLod,
             ImpostorOptimizationFlags.HalfResolutionSurface | ImpostorOptimizationFlags.DiscardAdjustmentData)]
-        [TestCase(1, 0, 1, 1, ImpostorSourceLod.LastLod, ImpostorOptimizationFlags.CompactDepth)]
+        [TestCase(1, 0, 1, 1, ImpostorSourceLod.LastLod, ImpostorOptimizationFlags.None)]
         public void LegacySettingsMigrateToSourceLodAndOptimizationFlags(int sourceLod, int halfSurface, int compactDepth,
             int keepAdjustment, ImpostorSourceLod expectedLod, ImpostorOptimizationFlags expectedFlags)
         {

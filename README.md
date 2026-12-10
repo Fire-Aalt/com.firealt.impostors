@@ -206,7 +206,7 @@ This prevents bleeding between neighbouring views. The arrays are:
 - Base Color and coverage in an sRGB BC7 array.
 - Octahedral normal, AO and smoothness in a linear BC7 array.
 - Reflectance (F0 and diffuse weight) in a BC7 array, or one material constant when every texel matches.
-- Depth in a BC4 or R16 array, used to reconstruct the surface position.
+- Depth in a half-resolution BC4 array, used to reconstruct the surface position.
 - Optional HDR emission and optional geometric-normal/metallic data for the material controls.
 
 With **Self Shadowing** enabled, a compute shader also bakes an object-space visibility volume.

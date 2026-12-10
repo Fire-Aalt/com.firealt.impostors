@@ -60,6 +60,9 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- In the Owner Ids shading pass, lanes of pixels another tree won only supply the derivatives their neighbours need and
+  skip every texture read. Pit benchmark at base clocks, impostor shading: 6.96 -> 6.94 ms at the bottom and
+  9.90 -> 9.83 ms at 800 m, with an unchanged image.
 - Impostor forward shading builds the screen-space ambient occlusion factor once for subsurface transmission and URP's
   lighting, like the main light's shadow. No measurable change in the pit benchmark.
 - Impostor forward shading reads the main light's shadow once for both subsurface transmission and URP's lighting,
@@ -132,12 +135,17 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Impostor Bake Settings › Optimization Flags › Compact Depth**. Every bake now stores depth at half resolution in a
+  BC4 array, a sixteenth of the full-resolution R16 array's memory. Settings that had the flag cleared drop it on load
+  and bake compact depth from then on; existing bakes keep their depth array until they are rebaked.
 - **Impostor Bake Settings › Optimization Flags › Disable Impostor Additional Lights**. Forward+ clusters already keep
   lights away from impostors they don't reach, and the renderer feature still drops the light loop for cameras without
   additional lights. Settings that had the flag drop it on load, and materials baked with it light normally again.
 
 ### Fixed
 
+- Depth refinement rebuilt the depth array at full resolution in R16, even for a bake with compact depth. It now
+  writes the same half-resolution BC4 chain as a bake.
 - The Editor no longer hangs on Vulkan when it loses and regains focus or zooms the Scene view over a large forest.
   Culling passes locked recycled upload buffers in the middle of rendering, judged free by GPU fences, and Vulkan
   waited there for a frame the blocked main thread could not finish. Upload buffers now follow Entities Graphics'

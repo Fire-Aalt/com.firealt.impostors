@@ -93,12 +93,11 @@ namespace Impostors.Editor
 
             ImpostorOptimizationFlags flags = Optimizations(settings);
             bool halfSurface = (flags & ImpostorOptimizationFlags.HalfResolutionSurface) != 0;
-            bool compactDepth = (flags & ImpostorOptimizationFlags.CompactDepth) != 0;
             EditorGUILayout.LabelField("Base colour per angle", string.Format(SQUARE_PIXELS_FORMAT, resolution.intValue));
             EditorGUILayout.LabelField("Surface per angle",
                 string.Format(SQUARE_PIXELS_FORMAT, halfSurface ? resolution.intValue / 2 : resolution.intValue));
             EditorGUILayout.LabelField("Depth per angle",
-                string.Format(SQUARE_PIXELS_FORMAT, compactDepth ? resolution.intValue / 2 : resolution.intValue));
+                string.Format(SQUARE_PIXELS_FORMAT, resolution.intValue / 2));
             EditorGUILayout.Space();
             viewResolution = resolution.intValue;
             return frames.intValue;
@@ -109,12 +108,11 @@ namespace Impostors.Editor
             EditorGUILayout.LabelField(MEMORY_LABEL, EditorStyles.boldLabel);
             ImpostorOptimizationFlags flags = Optimizations(settings);
             bool halfSurface = (flags & ImpostorOptimizationFlags.HalfResolutionSurface) != 0;
-            bool compactDepth = (flags & ImpostorOptimizationFlags.CompactDepth) != 0;
             bool adjustmentData = (flags & ImpostorOptimizationFlags.DiscardAdjustmentData) == 0;
             ImpostorCaptureLayout.ArrayMemory arrays = ImpostorCaptureLayout.EstimateArrays(frames, resolution, true,
-                halfSurface, compactDepth, adjustmentData);
+                halfSurface, adjustmentData);
             ImpostorCaptureLayout.ArrayMemory rawArrays = ImpostorCaptureLayout.EstimateArrays(frames, resolution, false,
-                halfSurface, compactDepth, adjustmentData);
+                halfSurface, adjustmentData);
 
             // A bake that proved its reflectance uniform stores no array, so count what it really holds.
             bool reflectanceOmitted = source && source.TryGetComponent(out Impostor impostor) && impostor.Definition

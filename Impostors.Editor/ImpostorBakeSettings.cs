@@ -24,8 +24,9 @@ namespace Impostors.Editor
         /// <summary>Store normals, occlusion and smoothness at half the view resolution.</summary>
         HalfResolutionSurface = 1 << 0,
 
-        /// <summary>Store depth at half the view resolution in BC4 instead of full-resolution R16.</summary>
-        CompactDepth = 1 << 1,
+        // 1 << 1 chose depth at half resolution in BC4 over full-resolution R16. Every bake now does that: it is a sixteenth
+        // of the memory, the depth reads hit the cache more often, and the reconstruction buffer packs it. OnAfterDeserialize
+        // clears it.
 
         /// <summary>Drop the geometric normal and metalness that Normal Strength and Metallic Influence need.</summary>
         DiscardAdjustmentData = 1 << 2,
@@ -39,10 +40,11 @@ namespace Impostors.Editor
     public sealed class ImpostorBakeSettings : ScriptableObject, ISerializationCallbackReceiver
     {
         public const ImpostorOptimizationFlags DEFAULT_OPTIMIZATIONS = ImpostorOptimizationFlags.HalfResolutionSurface
-            | ImpostorOptimizationFlags.CompactDepth | ImpostorOptimizationFlags.DiscardAdjustmentData;
+            | ImpostorOptimizationFlags.DiscardAdjustmentData;
 
         private const string MENU_NAME = "Impostors/Bake Settings";
         private const int ABSENT = -1;
+        private const ImpostorOptimizationFlags REMOVED_COMPACT_DEPTH_FLAG = (ImpostorOptimizationFlags)(1 << 1);
         private const ImpostorOptimizationFlags REMOVED_ADDITIONAL_LIGHTS_FLAG = (ImpostorOptimizationFlags)(1 << 3);
 
         public int Frames = 12;
@@ -79,9 +81,7 @@ namespace Impostors.Editor
         public ImpostorSelfShadowQuality SelfShadowQuality = ImpostorSelfShadowQuality.Medium;
 
         [Tooltip("Half Resolution Surface: normals, occlusion and smoothness at half the view resolution, a quarter of "
-            + "that array's memory.\nCompact Depth: depth at half resolution in BC4 instead of full-resolution R16, a "
-            + "sixteenth of that array's memory; parallax is less precise on very large close-up impostors.\nDiscard "
-            + "Adjustment Data: drop the geometric normal and metalness that Normal Strength and Metallic Influence "
+            + "that array's memory.\nDiscard Adjustment Data: drop the geometric normal and metalness that Normal Strength and Metallic Influence "
             + "need, saving a full array while both stay at 1.")]
         public ImpostorOptimizationFlags OptimizationFlags = DEFAULT_OPTIMIZATIONS;
 
@@ -99,12 +99,6 @@ namespace Impostors.Editor
         {
             get => Has(ImpostorOptimizationFlags.HalfResolutionSurface);
             set => Set(ImpostorOptimizationFlags.HalfResolutionSurface, value);
-        }
-
-        public bool CompactDepth
-        {
-            get => Has(ImpostorOptimizationFlags.CompactDepth);
-            set => Set(ImpostorOptimizationFlags.CompactDepth, value);
         }
 
         public bool DiscardAdjustmentData
@@ -125,7 +119,7 @@ namespace Impostors.Editor
 
         void ISerializationCallbackReceiver.OnAfterDeserialize()
         {
-            OptimizationFlags &= ~REMOVED_ADDITIONAL_LIGHTS_FLAG;
+            OptimizationFlags &= ~(REMOVED_COMPACT_DEPTH_FLAG | REMOVED_ADDITIONAL_LIGHTS_FLAG);
             // Source LOD used to be a level index. Anything past LOD0 now means the last level.
             if ((int)SourceLod > (int)ImpostorSourceLod.LastLod)
             {
@@ -137,9 +131,9 @@ namespace Impostors.Editor
                 return;
             }
 
-            // Absent toggles take their old defaults: half surface and compact depth on, adjustment data discarded.
+            // Absent toggles take their old defaults: half surface on, adjustment data discarded. Compact depth is no longer
+            // optional.
             HalfResolutionSurface = _legacyHalfResolutionSurface != 0;
-            CompactDepth = _legacyCompactDepth != 0;
             DiscardAdjustmentData = _legacyKeepAdjustmentData != 1;
             _legacyHalfResolutionSurface = _legacyCompactDepth = _legacyKeepAdjustmentData = ABSENT;
         }

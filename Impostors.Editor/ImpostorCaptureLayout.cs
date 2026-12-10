@@ -16,7 +16,6 @@ namespace Impostors.Editor
         private const int COMPRESSED_BYTES_PER_BLOCK = 16;
         private const int COMPRESSED_DEPTH_BYTES_PER_BLOCK = 8;
         private const int COLOR_BYTES_PER_PIXEL = 4;
-        private const int DEPTH_BYTES_PER_PIXEL = 2;
         private const string INVALID_LAYOUT =
             "Capture layout requires at least two views per axis and a positive atlas-equivalent resolution.";
 
@@ -44,11 +43,11 @@ namespace Impostors.Editor
         }
 
         public static ArrayMemory EstimateArrays(int frames, int resolution, bool compressed = true,
-            bool halfResolutionSurface = false, bool compactDepth = false, bool adjustmentData = true)
+            bool halfResolutionSurface = false, bool adjustmentData = true)
         {
             long slices = (long)frames * frames;
             int surfaceSize = halfResolutionSurface ? resolution / 2 : resolution;
-            long depth = compactDepth ? CompactDepthChainBytes(resolution / 2, compressed) : RawDepthChainBytes(resolution);
+            long depth = CompactDepthChainBytes(resolution / 2, compressed);
             long full = ColorChainBytes(resolution, compressed) * slices;
             long surface = ColorChainBytes(surfaceSize, compressed) * slices;
             return new ArrayMemory(full, surface, depth * slices, full, adjustmentData ? full : 0);
@@ -56,9 +55,9 @@ namespace Impostors.Editor
 
         /// <summary>Counts the reflectance array, which a bake drops when its reflectance proves uniform.</summary>
         public static long EstimateArrayBytes(int frames, int resolution, bool compressed = true,
-            bool halfResolutionSurface = false, bool compactDepth = false, bool adjustmentData = true)
+            bool halfResolutionSurface = false, bool adjustmentData = true)
         {
-            return EstimateArrays(frames, resolution, compressed, halfResolutionSurface, compactDepth, adjustmentData).Total;
+            return EstimateArrays(frames, resolution, compressed, halfResolutionSurface, adjustmentData).Total;
         }
 
         private static bool IsSupportedFrameCount(int frames)
@@ -73,17 +72,6 @@ namespace Impostors.Editor
             {
                 long blocks = (size + BLOCK_SIZE - 1) / BLOCK_SIZE;
                 bytes += compressed ? blocks * blocks * COMPRESSED_BYTES_PER_BLOCK : (long)size * size * COLOR_BYTES_PER_PIXEL;
-            }
-
-            return bytes;
-        }
-
-        private static long RawDepthChainBytes(int resolution)
-        {
-            long bytes = 0;
-            for (int size = resolution; size > 0; size >>= 1)
-            {
-                bytes += (long)size * size * DEPTH_BYTES_PER_PIXEL;
             }
 
             return bytes;

@@ -538,8 +538,8 @@ namespace Impostors.Editor
                 int size = settings.Resolution;
                 int slices = settings.Frames * settings.Frames;
                 int surfaceSize = settings.HalfResolutionSurface ? size / 2 : size;
-                int depthSize = settings.CompactDepth ? size / 2 : size;
-                TextureFormat depthFormat = settings.CompactDepth ? TextureFormat.BC4 : TextureFormat.R16;
+                int depthSize = size / 2;
+                TextureFormat depthFormat = TextureFormat.BC4;
                 return new BakedTextures
                 {
                     FrameRectangles = new Texture2D(slices, 1, TextureFormat.RGBAFloat, false, true)

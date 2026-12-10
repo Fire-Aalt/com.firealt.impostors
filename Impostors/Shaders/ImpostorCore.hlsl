@@ -249,6 +249,14 @@ uint ImpostorOwnerKey(){
  return key|1u;
 }
 #endif
+// In the owned forward pass, lanes of pixels another tree won only supply the derivatives PrepareView takes, then skip
+// every texture read: they would fetch their whole reconstruction only to be discarded.
+#if defined(IMPOSTOR_OWNED_FORWARD)
+static bool ImpostorSkipLane=false;
+#define IMPOSTOR_SKIP_LANE ImpostorSkipLane
+#else
+#define IMPOSTOR_SKIP_LANE false
+#endif
 #if defined(IMPOSTOR_OWNER_ID) && (defined(IMPOSTOR_PRIMED_FORWARD) || defined(IMPOSTOR_OWNED_FORWARD))
 Texture2D<uint> _ImpostorOwnerId;
 bool ImpostorOwnsPixel(float4 positionCS){return _ImpostorOwnerId.Load(int3(positionCS.xy,0))==ImpostorOwnerKey();}
@@ -573,7 +581,7 @@ half ImpostorSharpenCoverage(half alpha,half cutoff){
 void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,inout Hit h,inout float nearestHit){
  // A frame with exactly zero barycentric weight cannot affect coverage,
  // attributes or depth. Derivatives were taken above the branch, so skip its reads.
- [branch]if(view.weight<=0)return;
+ [branch]if(view.weight<=0||IMPOSTOR_SKIP_LANE)return;
  // Depth and colour share the coverage mip limit, so a silhouette and its depth come from the same level.
  float2 coverageDx=view.uvDx*view.coverageScale,coverageDy=view.uvDy*view.coverageScale;
  float depth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,view.uv,view.frame,coverageDx*.5,coverageDy*.5).r;
@@ -597,7 +605,7 @@ void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,in
  if(score>.05)nearestHit=min(nearestHit,view.hitTime);
 }
 void AccumulateView(ImpostorView view,float surfaceFocus,float nearestHit,float tolerance,inout Hit h,inout float weight,inout float distance,inout float surfaceWeight){
- [branch]if(view.weight<=0)return;
+ [branch]if(view.weight<=0||IMPOSTOR_SKIP_LANE)return;
  half4 c=view.color;
  // Preserve barycentric coverage, while avoiding colour/normal averages between
  // foreground needles and unrelated branches behind them.
@@ -781,6 +789,7 @@ void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT IMPOSTOR_DEPTH_OUTPUT IMPOSTOR_COVERA
  #if defined(IMPOSTOR_OWNED_FORWARD)
  bool ownsPixel=ImpostorOwnsPixel(v.positionCS);
  if(ImpostorQuadOwnedByOthers(ownsPixel)){color=0;discard;return;}
+ ImpostorSkipLane=!ownsPixel;
  #elif defined(IMPOSTOR_FORWARD_SELF_SHADOW)
  float sceneDepth=0;
  #if defined(IMPOSTOR_PRIMED_FORWARD)

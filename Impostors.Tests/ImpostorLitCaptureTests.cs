@@ -20,7 +20,7 @@ namespace Impostors.Tests
         {
             Task task = Validate();
             while (!task.IsCompleted) yield return null;
-            if (task.IsFaulted) throw task.Exception.GetBaseException();
+            if (task.IsFaulted) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(task.Exception.GetBaseException()).Throw();
         }
 
         private static async Task Validate()
@@ -31,7 +31,7 @@ namespace Impostors.Tests
             {
                 var settings = ScriptableObject.CreateInstance<ImpostorBakeSettings>();
                 settings.Frames = 4; settings.Resolution = 32; settings.Border = 2;
-                settings.HalfResolutionSurface = false; settings.CompactDepth = false; settings.DiscardAdjustmentData = false;
+                settings.HalfResolutionSurface = false; settings.DiscardAdjustmentData = false;
                 settings.Supersampling = 1; settings.AmbientSamples = 4; settings.SelfShadowing = false;
                 AssetDatabase.CreateAsset(settings, folder + "/Settings.asset");
                 for (int workflow = 0; workflow < 3; workflow++)
@@ -83,7 +83,10 @@ namespace Impostors.Tests
                         ImpostorMath.DecodeNormal(new Vector2(materialData[i].r,materialData[i].g)),
                         ImpostorMath.DecodeNormal(new Vector2(surfaces[i].r,surfaces[i].g))));
                     Assert.That(normalDifference, workflow == 2 ? Is.LessThan(2) : Is.GreaterThan(10), "Geometric normals must be stored before the authored normal map.");
-                    Assert.That(covered.Average(i => depths[i].r), Is.InRange(.25, .85));
+                    // Depth bakes at a lower resolution than the colour slices, so each colour pixel reads the depth texel covering it.
+                    int colorWidth = baked.BaseColor.width, depthWidth = baked.Depth.width, depthScale = colorWidth / depthWidth;
+                    int DepthIndex(int i) => i / colorWidth / depthScale * depthWidth + i % colorWidth / depthScale;
+                    Assert.That(covered.Average(i => depths[DepthIndex(i)].r), Is.InRange(.25, .85));
                     float smoothness = workflow == 2 ? .35f : .63f;
                     Assert.That(covered.Average(i => surfaces[i].a), Is.EqualTo(smoothness).Within(.025));
                     Color baseLinear = new Color(.2f,.4f,.6f);
@@ -110,7 +113,7 @@ namespace Impostors.Tests
                     baked.DepthFilterVersion = 0;
                     await ImpostorBaker.RefineDepth(prefab, baked, settings);
                     Color[] refined = Read(baked.Depth);
-                    Assert.That(covered.Average(i => Mathf.Abs(refined[i].r-depths[i].r)), Is.LessThan(.001), $"Refinement workflow {workflow}; full mean={covered.Average(i=>depths[i].r)}, refined mean={covered.Average(i=>refined[i].r)}");
+                    Assert.That(covered.Average(i => Mathf.Abs(refined[DepthIndex(i)].r-depths[DepthIndex(i)].r)), Is.LessThan(.001), $"Refinement workflow {workflow}; full mean={covered.Average(i=>depths[DepthIndex(i)].r)}, refined mean={covered.Average(i=>refined[DepthIndex(i)].r)}");
                     AssetDatabase.TryGetGUIDAndLocalFileIdentifier(baked, out string guid, out long id);
                     var rebaked = await ImpostorAuthoring.Rebake(prefab, settings);
                     AssetDatabase.TryGetGUIDAndLocalFileIdentifier(rebaked, out string newGuid, out long newId);
@@ -142,7 +145,7 @@ namespace Impostors.Tests
         {
             Task task = ValidateTextures();
             while (!task.IsCompleted) yield return null;
-            if (task.IsFaulted) throw task.Exception.GetBaseException();
+            if (task.IsFaulted) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(task.Exception.GetBaseException()).Throw();
         }
 
         private static async Task ValidateTextures()
@@ -153,7 +156,7 @@ namespace Impostors.Tests
             {
                 var settings = ScriptableObject.CreateInstance<ImpostorBakeSettings>();
                 settings.Frames = 4; settings.Resolution = 32; settings.Border = 2;
-                settings.HalfResolutionSurface = false; settings.CompactDepth = false; settings.DiscardAdjustmentData = false;
+                settings.HalfResolutionSurface = false; settings.DiscardAdjustmentData = false;
                 settings.Supersampling = 1; settings.SelfShadowing = false; settings.AmbientSamples = 4;
                 AssetDatabase.CreateAsset(settings, folder + "/Settings.asset");
                 var texture = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);

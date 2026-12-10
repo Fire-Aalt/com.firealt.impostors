@@ -21,7 +21,7 @@ namespace Impostors.Editor
         private const string DEPTH_BUFFER_NAME = "Impostor depth refinement";
         private const string FOREGROUND_DEPTH_HASH = "/foreground-depth-1";
 
-        /// <summary>Rebuilds only the inexpensive, uncompressed depth stream. BC7 attributes stay intact.</summary>
+        /// <summary>Rebuilds only the depth stream, in the bake's half-resolution BC4 form. BC7 attributes stay intact.</summary>
         public static async Task RefineDepth(GameObject source, ImpostorDefinition definition, ImpostorBakeSettings settings)
         {
             if (!source || !definition || !settings || !definition.FrameRectangles)
@@ -55,7 +55,7 @@ namespace Impostors.Editor
                 int resolution = definition.Resolution;
                 int captureSize = resolution * settings.Supersampling;
                 int slices = definition.Frames * definition.Frames;
-                array = new Texture2DArray(resolution, resolution, slices, TextureFormat.R16, true, true)
+                array = new Texture2DArray(resolution / 2, resolution / 2, slices, TextureFormat.BC4, true, true)
                 {
                     name = definition.name + DEPTH_SUFFIX,
                     filterMode = FilterMode.Point,
@@ -79,7 +79,7 @@ namespace Impostors.Editor
                         depths = ReduceDepth(depths, captureSize, resolution);
                     }
 
-                    WriteDepthMips(array, frame, depths, resolution);
+                    WriteChannel(array, frame, DepthMipChain(depths, resolution));
                     await Task.Yield();
                 }
 
@@ -152,24 +152,22 @@ namespace Impostors.Editor
             Graphics.ExecuteCommandBuffer(commands);
         }
 
-        private static void WriteDepthMips(Texture2DArray array, int frame, float[] depths, int size)
+        /// <summary>The full-resolution depth chain down to one texel. WriteChannel keeps the levels the array stores.</summary>
+        private static List<Color[]> DepthMipChain(float[] depths, int size)
         {
-            for (int mip = 0; mip < array.mipmapCount; mip++)
+            var chain = new List<Color[]>();
+            while (true)
             {
                 var stored = (float[])depths.Clone();
                 DilateDepth(stored, size);
-                var encoded = new ushort[stored.Length];
-                for (int i = 0; i < encoded.Length; i++)
+                chain.Add(stored.Select(depth => new Color(Mathf.Clamp01(depth), 0, 0, 1)).ToArray());
+                if (size == 1)
                 {
-                    encoded[i] = (ushort)Mathf.RoundToInt(Mathf.Clamp01(stored[i]) * ushort.MaxValue);
+                    return chain;
                 }
 
-                array.SetPixelData(encoded, mip, frame);
-                if (size > 1)
-                {
-                    depths = ReduceDepth(depths, size, size / 2);
-                    size /= 2;
-                }
+                depths = ReduceDepth(depths, size, size / 2);
+                size /= 2;
             }
         }
 
