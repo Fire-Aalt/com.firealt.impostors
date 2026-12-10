@@ -298,6 +298,7 @@ namespace Impostors
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.Frames, source.GetFloat(ImpostorShaderProperties.Frames));
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.DetailFullPixels, source.GetFloat(ImpostorShaderProperties.DetailFullPixels));
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.DetailReducedPixels, source.GetFloat(ImpostorShaderProperties.DetailReducedPixels));
+                cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.SingleViewAtLowestDetail, source.GetFloat(ImpostorShaderProperties.SingleViewAtLowestDetail));
                 cmd.SetComputeIntParam(shader, CapacityId, capacity);
                 cmd.SetComputeIntParam(shader, KernelStateOffsetId, offset);
                 GraphicsBuffer instances = _buffers[p];

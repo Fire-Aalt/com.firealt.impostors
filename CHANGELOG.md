@@ -60,6 +60,13 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Impostor material › Single view at lowest detail** now also keeps only the self-shadow volume's heaviest sun
+  frame, so trees at the lowest detail sample the volume once instead of blending three frames. The instance state
+  compute now applies the view weights' detail focus and this pick once per instance, so impostor passes no longer
+  redo them at every pixel. The shadow caster still blends every light view at full detail. Benchmarks at base clocks, depth / impostor
+  shading: valley top-down (850k trees, far thinning off) 6.20 / 9.77 -> 6.16 / 9.54 ms; pit bottom
+  12.52 / 6.94 -> 12.32 / 6.70 ms; pit 800 m 9.10 / 9.84 -> 8.98 / 9.44 ms. Self-shadowing of small trees no longer
+  blends between sun directions; average image brightness is unchanged.
 - In the Owner Ids shading pass, lanes of pixels another tree won only supply the derivatives their neighbours need and
   skip every texture read. Pit benchmark at base clocks, impostor shading: 6.96 -> 6.94 ms at the bottom and
   9.90 -> 9.83 ms at 800 m, with an unchanged image.

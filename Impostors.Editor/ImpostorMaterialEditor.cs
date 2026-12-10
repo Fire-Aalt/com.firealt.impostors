@@ -115,8 +115,9 @@ namespace Impostors.Editor
                 "Trees at most this tall on screen skip parallax and mostly read one view. Detail fades smoothly between "
                 + "the two sizes."),
             new(ImpostorShaderProperties.SINGLE_VIEW_AT_LOWEST_DETAIL_NAME, "Single view at lowest detail",
-                "Trees below the lowest detail size read only their nearest view, which makes them cheaper to draw, "
-                + "but they switch views instead of blending as the camera moves."),
+                "Trees below the lowest detail size read only their nearest view, and only the self-shadow volume's "
+                + "nearest sun direction, which makes them cheaper to draw, but they switch views instead of blending as "
+                + "the camera moves."),
         };
 
         private static readonly Row[] Optimizations =

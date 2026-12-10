@@ -34,6 +34,7 @@ float _CaptureRadius;
 float _Frames;
 float _DetailFullPixels;
 float _DetailReducedPixels;
+float _SingleViewAtLowestDetail;
 
 #define STATE_STRIDE 2
 #define SLOT_MASK 0x00ffffffu
@@ -77,6 +78,11 @@ void BuildCamera(uint slot)
     float pixels = orthographic ? projected * length(LoadMatrix(_ReservedBytes + slot * 48)[0].xyz)
         : projected / max(length(cameraOS - _CaptureCenter.xyz), .001);
     float detail = ImpostorDetailFromPixels(pixels, _DetailFullPixels, _DetailReducedPixels);
+    // The view weights' detail focus and Single View pick happen here, once per instance; every pass that reads this
+    // state decodes the stored fraction as is. The weights always sum to 1, so the fraction holds them exactly.
+    bool single = _SingleViewAtLowestDetail > .5 && detail <= 0;
+    float3 weights = FocusViewFrames(ImpostorCellWeights(fraction, upper), detail);
+    fraction = ImpostorCellFraction(single ? ImpostorHeaviestFrame(weights) : weights, upper);
 
     float sunCell = 0, sunUpper = 0; float2 sunFraction = 0; bool sunVisible = false;
     if (_MainLightDirectionWS.w > .5)
@@ -86,6 +92,8 @@ void BuildCamera(uint slot)
         sun *= rsqrt(max(lengthSquared, 0.000001));
         sunVisible = lengthSquared > 0.000001 && sun.y > 0;
         ImpostorSelectCell(sun, _Frames, sunCell, sunUpper, sunFraction);
+        // Single View also keeps only the self-shadow volume's heaviest sun frame, so each pixel samples it once.
+        if (single) sunFraction = ImpostorCellFraction(ImpostorHeaviestFrame(ImpostorCellWeights(sunFraction, sunUpper)), sunUpper);
     }
 
     uint flags = ImpostorPackCell(cell, upper) | (ImpostorPackCell(sunCell, sunUpper) << 15)

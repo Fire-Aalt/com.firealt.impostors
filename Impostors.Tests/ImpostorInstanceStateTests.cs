@@ -66,13 +66,24 @@ namespace Impostors.Tests
             Assert.That(camera[3] & PARALLEL, Is.Zero);
             SelectCell((view.CameraPosition - center).normalized, frames, out uint cell, out Vector2 fraction);
             Assert.That(camera[3] & 32767u, Is.EqualTo(cell));
-            Assert.That(new Vector2(F(camera[4]), F(camera[5])), Is.EqualTo(fraction).Using(Vector2EqualityComparer(1e-5f)));
 
             float projected = material.GetFloat(ImpostorShaderProperties.CaptureRadius) * view.ProjectionScale;
             float pixels = projected / Mathf.Max((view.CameraPosition - center).magnitude, .001f);
             float full = material.GetFloat(ImpostorShaderProperties.DetailFullPixels);
             float reduced = material.GetFloat(ImpostorShaderProperties.DetailReducedPixels);
-            Assert.That(F(camera[6]), Is.EqualTo(Mathf.Clamp01((pixels - reduced) / Mathf.Max(full - reduced, .001f))).Within(1e-5f));
+            float detail = Mathf.Clamp01((pixels - reduced) / Mathf.Max(full - reduced, .001f));
+            Assert.That(F(camera[6]), Is.EqualTo(detail).Within(1e-5f));
+
+            // The state holds the weights after the per-vertex path's detail focus and Single View pick.
+            bool upper = (cell & 16384u) != 0;
+            Vector3 expected = FocusViewFrames(CellWeights(fraction, upper), detail);
+            if (material.GetFloat(ImpostorShaderProperties.SingleViewAtLowestDetail) > .5f && detail <= 0)
+            {
+                expected = Heaviest(expected);
+            }
+
+            Vector3 stored = CellWeights(new Vector2(F(camera[4]), F(camera[5])), upper);
+            Assert.That(Vector3.Distance(stored, expected), Is.LessThan(1e-5f), $"stored {stored}, expected {expected}");
 
             bool selfShadow = material.IsKeywordEnabled(ImpostorShaderKeywords.SELF_SHADOW_VOLUME);
             Assert.That((camera[3] & SUN) != 0, Is.EqualTo(selfShadow));
@@ -169,20 +180,22 @@ namespace Impostors.Tests
             packed = ((uint)cell & 16383u) | (fraction.x < fraction.y ? 16384u : 0u);
         }
 
-        private static System.Collections.Generic.IEqualityComparer<Vector2> Vector2EqualityComparer(float tolerance)
+        // Mirrors of ImpostorViewSelection.hlsl.
+        private static Vector3 CellWeights(Vector2 f, bool upper)
+            => upper ? new Vector3(1 - f.y, f.x, f.y - f.x) : new Vector3(1 - f.x, f.x - f.y, f.y);
+
+        private static Vector3 FocusViewFrames(Vector3 weights, float detail)
         {
-            return new ToleranceComparer(tolerance);
+            const float FOCUS = .7f;
+            float largest = Mathf.Max(weights.x, Mathf.Max(weights.y, weights.z));
+            Vector3 focused = Vector3.Max(weights - Vector3.one * (largest * FOCUS * (1 - detail)), Vector3.zero);
+            return focused / (focused.x + focused.y + focused.z);
         }
 
-        private sealed class ToleranceComparer : System.Collections.Generic.IEqualityComparer<Vector2>
+        private static Vector3 Heaviest(Vector3 w)
         {
-            private readonly float _tolerance;
-
-            public ToleranceComparer(float tolerance) => _tolerance = tolerance;
-
-            public bool Equals(Vector2 a, Vector2 b) => Vector2.Distance(a, b) <= _tolerance;
-
-            public int GetHashCode(Vector2 value) => 0;
+            float total = w.x + w.y + w.z;
+            return w.x >= w.y && w.x >= w.z ? new Vector3(total, 0, 0) : w.y >= w.z ? new Vector3(0, total, 0) : new Vector3(0, 0, total);
         }
     }
 }

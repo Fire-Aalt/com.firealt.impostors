@@ -28,6 +28,18 @@ void ImpostorSelectCell(float3 direction,float framesPerAxis,out float cell,out 
 
 // Barycentric weights of the three views of a selection.
 float3 ImpostorCellWeights(float2 f,float upper){return upper>.5?float3(1-f.y,f.x,f.y-f.x):float3(1-f.x,f.x-f.y,f.y);}
+// The inverse of ImpostorCellWeights for weights that sum to 1. A weight of exactly zero puts the fraction on the cell's
+// edge, so it decodes to exactly zero and the view stays unsampled.
+float2 ImpostorCellFraction(float3 w,float upper){
+ if(upper>.5){float x=w.y;return float2(x,w.x==0?1:w.z==0?x:1-w.x);}
+ float y=w.z==0?0:w.x==0&&w.y==0?1:w.z;
+ return float2(w.x==0?1:w.y==0?y:1-w.x,y);
+}
+// The heaviest of three weights carries their sum; ties keep the first, like the fragment paths.
+float3 ImpostorHeaviestFrame(float3 w){
+ float total=w.x+w.y+w.z;
+ return w.x>=w.y&&w.x>=w.z?float3(total,0,0):w.y>=w.z?float3(0,total,0):float3(0,0,total);
+}
 
 void ImpostorSelectFrames(float3 direction,float framesPerAxis,out float3 frames,out float3 weights)
 {

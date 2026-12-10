@@ -293,8 +293,15 @@ float4 LoadViewRectangle(float frame)
 float3 ImpostorFocusCameraViews(float3 weights,float detail){
  weights=FocusViewFrames(weights,detail);
  [branch]if(_SingleViewAtLowestDetail>.5&&detail<=0){
-  weights=weights.x>=weights.y&&weights.x>=weights.z?float3(1,0,0):weights.y>=weights.z?float3(0,1,0):float3(0,0,1);
+  weights=ImpostorHeaviestFrame(weights);
  }
+ return weights;
+}
+// The same switch keeps only the self-shadow volume's heaviest sun frame. Instance state does both once per instance in
+// ImpostorInstanceState.compute; these serve the per-vertex path. The weights' sum moves to that frame, so the
+// unshadowed remainder 1-sum stays the same.
+float3 ImpostorFocusSunFrames(float3 weights,float detail){
+ [branch]if(_SingleViewAtLowestDetail>.5&&detail<=0)weights=ImpostorHeaviestFrame(weights);
  return weights;
 }
 #endif
@@ -334,10 +341,8 @@ ImpostorInstanceView LoadInstanceView(uint4 s0,uint4 s1){
  ImpostorInstanceView iv=(ImpostorInstanceView)0;
  iv.originOS=parallel?0:asfloat(s0.xyz);iv.directionOS=parallel?asfloat(s0.xyz):0;
  iv.frames=ImpostorUnpackFrames(s0.w,_Frames);iv.detail=asfloat(s1.z);
+ // Camera state already holds the detail-focused weights (ImpostorInstanceState.compute); light state is unfocused.
  iv.weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w));
- #ifdef IMPOSTOR_CAMERA_DETAIL
- iv.weights=ImpostorFocusCameraViews(iv.weights,iv.detail);
- #endif
  // Views without weight are never sampled, and at low detail most instances keep one or two.
  [branch]if(iv.weights.x>0)iv.rect0=LoadViewRectangle(iv.frames.x);
  [branch]if(iv.weights.y>0)iv.rect1=LoadViewRectangle(iv.frames.y);
@@ -347,6 +352,7 @@ ImpostorInstanceView LoadInstanceView(uint4 s0,uint4 s1){
  #endif
  #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
  iv.selfShadow.frames=ImpostorUnpackFrames(s0.w>>15,_Frames);
+ // The state compute already kept only the heaviest sun frame where Single View applies.
  iv.selfShadow.weights=(s0.w&IMPOSTOR_STATE_SUN)!=0?ImpostorCellWeights(ImpostorUnpackHalves(s1.w),ImpostorCellUpper(s0.w>>15)):0;
  #endif
  return iv;
@@ -530,6 +536,9 @@ Varyings Vert(Attributes v){
  o.rect0=LoadViewRectangle(o.frames.x);o.rect1=LoadViewRectangle(o.frames.y);o.rect2=LoadViewRectangle(o.frames.z);
  #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
  o.selfShadow=BuildSelfShadowVaryings();
+ #ifdef IMPOSTOR_CAMERA_DETAIL
+ o.selfShadow.weights=ImpostorFocusSunFrames(o.selfShadow.weights,o.detail);
+ #endif
  #endif
  return o;
  #endif
