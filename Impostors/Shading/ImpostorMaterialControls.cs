@@ -26,9 +26,20 @@ namespace Impostors
                 material.HasFloat(ImpostorShaderProperties.SubsurfaceScattering) && !IsToggleOff(material, ImpostorShaderProperties.SubsurfaceScattering));
             SetKeyword(material, ImpostorShaderKeywords.RECEIVE_SHADOWS_OFF,
                 IsToggleOff(material, ImpostorShaderProperties.ReceiveShadows));
+            ImpostorTier tier = TierOf(material);
+            SetKeyword(material, ImpostorShaderKeywords.TIER_MEDIUM, tier == ImpostorTier.Medium);
+            SetKeyword(material, ImpostorShaderKeywords.TIER_LOW, tier == ImpostorTier.Low);
             // The removed Disable Impostor Additional Lights setting enabled the global keyword on materials, which would
             // override the renderer feature's per-camera choice.
             material.DisableKeyword(ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS);
+        }
+
+        /// <summary>The tier a material draws (<see cref="ImpostorShaderProperties.Tier"/>); High without the property.</summary>
+        public static ImpostorTier TierOf(Material material)
+        {
+            return material.HasFloat(ImpostorShaderProperties.Tier)
+                ? (ImpostorTier)Mathf.Clamp(Mathf.RoundToInt(material.GetFloat(ImpostorShaderProperties.Tier)), 0, 2)
+                : ImpostorTier.High;
         }
 
         private static bool IsToggleOff(Material material, int property)

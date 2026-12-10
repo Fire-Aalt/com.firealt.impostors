@@ -32,8 +32,6 @@ namespace Impostors.Editor
             ImpostorShaderProperties.SmoothnessScale, ImpostorShaderProperties.SelfShadowStrength,
             ImpostorShaderProperties.SelfShadowNormalBias, ImpostorShaderProperties.SelfShadowPower,
             ImpostorShaderProperties.ShadowReceiverBias,
-            ImpostorShaderProperties.DetailFullPixels, ImpostorShaderProperties.DetailReducedPixels,
-            ImpostorShaderProperties.SingleViewAtLowestDetail,
             ImpostorShaderProperties.AlbedoContrast, ImpostorShaderProperties.AlbedoSaturation,
             ImpostorShaderProperties.AlbedoLift, ImpostorShaderProperties.SpecularStrength,
             ImpostorShaderProperties.SpecularHighlights, ImpostorShaderProperties.EnvironmentReflections,
@@ -128,12 +126,16 @@ namespace Impostors.Editor
                 }
 
                 await BuildDerivedData(baked, previous, captureSettings, workspace);
-                // Strips are the only proxy, so every bake bakes them. They need the LOD profile built above.
+                // Strips are the only proxy, so every bake bakes them, one level per tier of the Impostor component. They
+                // need the LOD profile built above.
+                baked.TierScreenHeights = ImpostorTiers.Heights(source.GetComponent<Impostor>());
                 ImpostorStripBaker.Bake(baked);
                 baked.BakeData.Settings = settings;
                 baked.BakeData.InputFingerprint = fingerprint;
                 EditorUtility.SetDirty(baked);
                 ImpostorDefinition result = ImpostorPrefabArtifacts.Store(source, baked);
+                ImpostorTiers.EnsureMaterials(result);
+                AssetDatabase.SaveAssetIfDirty(result);
                 if (previous && previous != result)
                 {
                     ImpostorPrefabArtifacts.ReplaceReferences(previous, result);

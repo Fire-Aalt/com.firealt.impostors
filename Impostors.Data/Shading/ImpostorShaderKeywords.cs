@@ -3,6 +3,12 @@ namespace Impostors.Data
     public static class ImpostorShaderKeywords
     {
         public const string SELF_SHADOW_VOLUME = "_IMPOSTOR_SELF_SHADOW_VOLUME";
+
+        /// <summary>Medium tier: blended views without parallax (<see cref="ImpostorTier"/>).</summary>
+        public const string TIER_MEDIUM = "_IMPOSTOR_TIER_MEDIUM";
+
+        /// <summary>Low tier: one view on a quad, the lean shader (<see cref="ImpostorTier"/>).</summary>
+        public const string TIER_LOW = "_IMPOSTOR_TIER_LOW";
         public const string MATERIAL_ADJUSTMENTS = "_IMPOSTOR_MATERIAL_ADJUSTMENTS";
         public const string COLOR_ADJUSTMENTS = "_IMPOSTOR_COLOR_ADJUSTMENTS";
         public const string REFLECTANCE_ADJUSTMENTS = "_IMPOSTOR_REFLECTANCE_ADJUSTMENTS";

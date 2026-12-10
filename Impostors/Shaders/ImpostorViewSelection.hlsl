@@ -71,10 +71,11 @@ float3 FocusViewFrames(float3 weights,float detail)
  return focused/dot(focused,1);
 }
 
-// 1 keeps full parallax and frame blending, 0 is the cheapest representation.
-float ImpostorDetailFromPixels(float pixels,float fullPixels,float reducedPixels)
+// The Medium tier's detail from a screen height: 1 at the Medium transition, fading the view blend towards one view,
+// 0 at the Low transition.
+float ImpostorDetailFromHeight(float height,float medium,float low)
 {
- return saturate((pixels-reducedPixels)/max(fullPixels-reducedPixels,.001));
+ return saturate((height-low)/max(medium-low,1e-6));
 }
 
 // One stable variation per instance, independent of camera and selected frame.

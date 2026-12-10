@@ -10,7 +10,7 @@ using Object = UnityEngine.Object;
 namespace Impostors.Editor
 {
     [CustomEditor(typeof(Impostor))]
-    public sealed class ImpostorEditor : UnityEditor.Editor
+    public sealed partial class ImpostorEditor : UnityEditor.Editor
     {
         private const double CHECK_INTERVAL = 1;
         private const string DEFINITION_LABEL = "Impostor Definition";
@@ -78,6 +78,7 @@ namespace Impostors.Editor
 
             bool instanceOverride = !EditorUtility.IsPersistent(component) && stage == null;
             bool canEdit = validSource && !unsaved && !instanceOverride;
+            DrawTiers(component, canEdit);
             DrawRemap(source, canEdit);
             DrawBakeControls(component, source, settings, canEdit && _uncapturable.Length == 0);
             if (instanceOverride)

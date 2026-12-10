@@ -106,20 +106,6 @@ namespace Impostors.Editor
                 + "0 disables it."),
         };
 
-        private static readonly Row[] DistanceOptimization =
-        {
-            new(ImpostorShaderProperties.DETAIL_FULL_PIXELS_NAME, "Full detail above (px)",
-                "Trees at least this tall on screen keep full parallax and three-view blending. Set both sliders to 0 to "
-                + "always use full detail."),
-            new(ImpostorShaderProperties.DETAIL_REDUCED_PIXELS_NAME, "Lowest detail below (px)",
-                "Trees at most this tall on screen skip parallax and mostly read one view. Detail fades smoothly between "
-                + "the two sizes."),
-            new(ImpostorShaderProperties.SINGLE_VIEW_AT_LOWEST_DETAIL_NAME, "Single view at lowest detail",
-                "Trees below the lowest detail size read only their nearest view, and only the self-shadow volume's "
-                + "nearest sun direction, which makes them cheaper to draw, but they switch views instead of blending as "
-                + "the camera moves."),
-        };
-
         private static readonly Row[] Optimizations =
         {
             new(ImpostorShaderProperties.RECEIVE_SHADOWS_NAME, "Receive shadows",
@@ -132,7 +118,12 @@ namespace Impostors.Editor
         private bool _advanced;
         private bool _bakedData;
 
-        public override void ValidateMaterial(Material material) => ImpostorMaterialControls.ApplyKeywords(material);
+        // Distance tiers are set on the Impostor component (Medium and Low transitions); its tier materials follow this one.
+        public override void ValidateMaterial(Material material)
+        {
+            ImpostorMaterialControls.ApplyKeywords(material);
+            ImpostorTiers.SyncFrom(material);
+        }
 
         public override void OnGUI(MaterialEditor editor, MaterialProperty[] properties)
         {
@@ -151,7 +142,6 @@ namespace Impostors.Editor
                 {
                     DrawSubsurface(editor, properties, hasAdjustmentData);
                     DrawSection(editor, properties, "Shadows", SelfShadow, hasAdjustmentData);
-                    DrawSection(editor, properties, "Distance optimization", DistanceOptimization, hasAdjustmentData);
                 }
             }
 

@@ -8,6 +8,20 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Impostor › Impostor tiers.** A bar like a `LODGroup`'s splits the impostor's range into High, Medium and Low (quad)
+  tiers at **Medium below** and **Low (quad) below** (5% and 1.2% of screen height by default). Each tier draws its
+  own strip rows (up to 8, 4 and 1) with its own material: High keeps parallax and three blended views; Medium drops
+  parallax and fades from three views to the heaviest one toward the Low transition; Low reads only the heaviest view
+  and sun frame with its plane hit interpolated from the vertex stage. The Medium and Low materials are Material
+  Variants of the impostor material, embedded in the prefab, that only override the tier, so every material setting
+  carries over while the tier's keyword (`_IMPOSTOR_TIER_MEDIUM`, `_IMPOSTOR_TIER_LOW`) compiles the unused work out
+  and the shader needs fewer registers. Changing a transition rebakes only the strip rows; **Tools > Impostors >
+  Update Impostor Tiers** updates outdated prefabs, and builds warn about them. Benchmarks at base clocks, depth /
+  impostor shading, frame: pit bottom 10.53 / 6.00 -> 8.5 / 4.95 ms, 20.65 -> 17.2 ms; pit 800 m 7.11 / 8.17 ->
+  4.85 / 6.51 ms, 17.5 -> 13.5 ms; valley top-down (850k trees, far thinning off) 5.56 / 7.80 -> 5.06 / 5.7-6.6 ms,
+  16.95 -> 14.3-15.2 ms. Valley shading alternates between two states from frame to frame with an identical image.
+  Mean image difference 0.3-0.75 levels, from edges and parallax in the Medium range.
+
 - **Impostor material › Optimizations › Receive shadows**, on by default. Off compiles forward shading without the
   main light's and additional lights' realtime shadow lookups, for impostors beyond the shadow distance; the baked
   self-shadow volume still shades them. **Impostor › Cast shadows**, on by default, decides per prefab whether its
@@ -32,7 +46,7 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Strip proxies** are the only impostor proxy. Each impostor draws a camera-facing card cut into rows that follow
   the outline it can draw from the current view: up to 8 near, 4 in the middle distance and 1 far. The bake picks
   each level's row count per prototype for the fewest shaded lanes, counting the geometry of every row, and the level's
-  mesh has exactly that many rows (the pines use 3–4, 2–3 and 1); levels with equal counts are drawn as one. Every impostor bake bakes the rows, and a
+  mesh has exactly that many rows (the pines use 3–4, 2–3 and 1). Every impostor bake bakes the rows, and a
   definition without them is invalid, like one without its textures. Camera GPU time in the pit and valley
   benchmarks fell by 10-28% against hulls. The strip meshes are shared by every prototype and renderer.
 - **Impostor Definition › Far thinning min/max distance and remaining.** Game cameras leave out instances between the
@@ -60,6 +74,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- The impostor material's **Distance optimization** section (*Full detail above*, *Lowest detail below*, *Single view
+  at lowest detail*) is gone: the Impostor component's tiers replace it, and detail is measured as screen height like
+  LOD selection instead of pixels. Strip levels with equal row counts are no longer merged, since each tier draws with
+  its own material. Strips baked before this version are outdated and need **Update Impostor Tiers**.
 - Impostor views read their atlas mapping from a per-prototype frame table (three rows per frame, written by the
   instance state compute) instead of fetching the frame rectangle and rebuilding the frame's octahedral direction and
   basis at every pixel. The per-pixel atlas size query is gone: the coverage mip clamp never depended on the atlas

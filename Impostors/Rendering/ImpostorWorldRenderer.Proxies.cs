@@ -13,6 +13,7 @@ namespace Impostors
     public sealed unsafe partial class ImpostorWorldRenderer
     {
         private static readonly int StripFallbackId = Shader.PropertyToID("_ImpostorStripFallback");
+        private static readonly int LodBiasId = Shader.PropertyToID("_ImpostorLodBias");
 
         private static bool _urpPrepassDraws = true;
         // Set by the renderer feature for the camera about to cull; cleared when any camera begins rendering.
@@ -72,52 +73,48 @@ namespace Impostors
         {
             SetUrpPrepassDraws(true);
             _farThinning = false;
+            // The per-vertex path's Medium tier detail measures screen height like culling does (ImpostorDetail).
+            Shader.SetGlobalFloat(LodBiasId, QualitySettings.lodBias);
         }
 
         /// <summary>
-        /// Registers the baked strip levels, each drawn down to the screen height it was baked for with a mesh of the rows the
-        /// bake chose for it. Consecutive levels with the same row count share one level and mesh: the vertex shader picks
-        /// the coarser level's rows by the drawn size. Every level reads instance state, and the first one fades with the
-        /// last mesh LOD.
+        /// Registers the baked strip levels, one per impostor tier (<see cref="ImpostorTier"/>), each drawn down to the
+        /// screen height it was baked for with a mesh of the rows the bake chose for it and its tier's material. Tiers the
+        /// impostor starts below are left out. Every level reads instance state, and the first one fades with the last
+        /// mesh LOD.
         /// </summary>
         private void RegisterImpostorLevel(ImpostorDefinition definition, ImpostorLodData profile, int prototype,
             BatchID batch, List<RenderLod> lods)
         {
-            Material material = CreateImpostorMaterial(definition);
             bool impostorFades = profile is { MeshLevels: { Length: > 0 } } && profile.MeshLevels[^1].FadeWidth > 0;
-            Material fadeMaterial = impostorFades ? CreateImpostorMaterial(definition, true) : null;
-            TrackStateMaterials(prototype, material, fadeMaterial);
-
+            var materials = new List<Material>();
             int first = lods.Count;
-            bool firstLevel = true;
-            int level = 0;
-            while (level < ImpostorStripLayout.CAMERA_LEVELS)
+            for (int level = 0; level < ImpostorStripLayout.CAMERA_LEVELS; level++)
             {
                 if ((definition.StripLevels & (1 << level)) == 0)
                 {
-                    level++;
                     continue;
                 }
 
-                int rows = definition.StripRowCounts[level];
-                int last = level;
-                while (last + 1 < ImpostorStripLayout.CAMERA_LEVELS && (definition.StripLevels & (1 << (last + 1))) != 0
-                    && definition.StripRowCounts[last + 1] == rows)
+                var tier = (ImpostorTier)level;
+                Material material = CreateImpostorMaterial(definition, tier);
+                Material fade = impostorFades && lods.Count == first ? CreateImpostorMaterial(definition, tier, true) : null;
+                materials.Add(material);
+                if (fade)
                 {
-                    last++;
+                    materials.Add(fade);
                 }
 
-                AddLevel(ImpostorProxy.SharedStrips(level, rows), definition.StripScreenHeights[last],
-                    firstLevel ? fadeMaterial : null);
-                firstLevel = false;
-                level = last + 1;
+                AddLevel(ImpostorProxy.SharedStrips(level, definition.StripRowCounts[level]),
+                    definition.StripScreenHeights[level], material, fade);
             }
 
+            TrackStateMaterials(prototype, materials.ToArray());
             _proxyLods.Add(first);
             _proxyLevelCounts.Add(lods.Count - first);
             _proxyPrototypes.Add(prototype);
 
-            void AddLevel(Mesh mesh, float transition, Material fade)
+            void AddLevel(Mesh mesh, float transition, Material material, Material fade)
             {
                 lods.Add(new RenderLod
                 {

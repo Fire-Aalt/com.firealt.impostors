@@ -127,8 +127,8 @@ namespace Impostors.Editor
             float nearestFactor = .5f / Mathf.Tan(MAXIMUM_FIELD_OF_VIEW * .5f * Mathf.Deg2Rad);
             for (int i = 0; i < ImpostorStripLayout.CAMERA_LEVELS; i++)
             {
-                float low = ImpostorStripLayout.SCREEN_HEIGHTS[i];
-                float high = Mathf.Min(i == 0 ? float.PositiveInfinity : ImpostorStripLayout.SCREEN_HEIGHTS[i - 1], impostorHeight);
+                float low = ImpostorStripLayout.ScreenHeight(definition, i);
+                float high = Mathf.Min(i == 0 ? float.PositiveInfinity : ImpostorStripLayout.ScreenHeight(definition, i - 1), impostorHeight);
                 if (low >= impostorHeight && i < ImpostorStripLayout.CAMERA_LEVELS - 1)
                 {
                     continue;
@@ -147,7 +147,8 @@ namespace Impostors.Editor
                     Offset = ImpostorStripLayout.OFFSETS[i],
                     MinimumPixels = minimumPixels,
                     InverseDistance = inverseDistance,
-                    FixedDetail = -1,
+                    // High corrects parallax at full strength; Medium and Low never do (ImpostorTier).
+                    FixedDetail = i == (int)ImpostorTier.High ? 1 : 0,
                     TargetPixels = Mathf.Sqrt(Mathf.Max(low, .02f) * Mathf.Min(high, 1)) * REFERENCE_SCREEN_PIXELS
                         * diameterPerScreen,
                     Threshold = sharpened,
@@ -353,7 +354,6 @@ namespace Impostors.Editor
             compute.SetVector("_ProxyDiagonalMin", definition.DiagonalMin);
             compute.SetVector("_ProxyDiagonalMax", definition.DiagonalMax);
 
-            Material material = definition.Material;
             compute.SetTexture(kernel, ImpostorShaderProperties.BaseArray, definition.BaseColor);
             compute.SetTexture(kernel, ImpostorShaderProperties.DepthArray, definition.Depth);
             compute.SetTexture(kernel, ImpostorShaderProperties.FrameRectangles,
@@ -363,8 +363,6 @@ namespace Impostors.Editor
             compute.SetFloat(ImpostorShaderProperties.CaptureRadius, definition.Radius);
             compute.SetFloat(ImpostorShaderProperties.Frames, definition.Frames);
             compute.SetFloat(ImpostorShaderProperties.Border, definition.Border / (float)definition.Resolution);
-            compute.SetFloat(ImpostorShaderProperties.DetailFullPixels, material.GetFloat(ImpostorShaderProperties.DetailFullPixels));
-            compute.SetFloat(ImpostorShaderProperties.DetailReducedPixels, material.GetFloat(ImpostorShaderProperties.DetailReducedPixels));
         }
 
         private static float MaximumSupport(Bounds box, Vector3 center)

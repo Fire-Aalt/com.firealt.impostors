@@ -13,20 +13,23 @@ namespace Impostors
         private const int FADE_SHIFT = 24;
         public const int DEPTH_BUCKET_COUNT = 8;
 
-        public static float CameraFactor(LODParameters parameters, float bias)
+        public static float CameraFactor(LODParameters parameters, float bias) =>
+            CameraFactor(parameters.isOrthographic, parameters.orthoSize, parameters.fieldOfView, bias);
+
+        /// <summary>Screen height per unit of LOD size over distance (or per unit of size, orthographic).</summary>
+        public static float CameraFactor(bool orthographic, float orthoSize, float fieldOfView, float bias)
         {
             if (!math.isfinite(bias) || bias <= 0)
             {
                 return 0;
             }
 
-            if (parameters.isOrthographic)
+            if (orthographic)
             {
-                bool validSize = parameters.orthoSize > 0 && math.isfinite(parameters.orthoSize);
-                return validSize ? bias / (2 * parameters.orthoSize) : 0;
+                bool validSize = orthoSize > 0 && math.isfinite(orthoSize);
+                return validSize ? bias / (2 * orthoSize) : 0;
             }
 
-            float fieldOfView = parameters.fieldOfView;
             bool validFieldOfView = fieldOfView is > 0 and < 180 && math.isfinite(fieldOfView);
             return validFieldOfView ? bias / (2 * math.tan(math.radians(fieldOfView) * 0.5f)) : 0;
         }

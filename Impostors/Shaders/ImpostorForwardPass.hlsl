@@ -4,6 +4,8 @@
 #pragma use_dxc vulkan
 #pragma multi_compile _ LOD_FADE_CROSSFADE
 #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+// Impostor tiers (ImpostorTier); camera passes only.
+#pragma shader_feature_local _ _IMPOSTOR_TIER_MEDIUM _IMPOSTOR_TIER_LOW
 #pragma vertex Vert
 #pragma fragment Frag
 #pragma multi_compile_instancing

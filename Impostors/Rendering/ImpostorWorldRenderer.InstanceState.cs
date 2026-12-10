@@ -14,6 +14,7 @@ namespace Impostors
         public Vector3 MainLightDirection;
         public bool HasMainLight;
         public float ProjectionScale;
+        public float LodScale;
     }
 
     /// <remarks>
@@ -50,6 +51,7 @@ namespace Impostors
         private static readonly int CameraBackId = Shader.PropertyToID("_CameraBackWS");
         private static readonly int MainLightDirectionId = Shader.PropertyToID("_MainLightDirectionWS");
         private static readonly int ProjectionScaleId = Shader.PropertyToID("_ProjectionScale");
+        private static readonly int LodScaleId = Shader.PropertyToID("_LodScale");
         private static readonly int GlobalProjectionScaleId = Shader.PropertyToID("_ImpostorProjectionScale");
         private static readonly int FrameTableId = Shader.PropertyToID("_ImpostorFrameTable");
         private static readonly int KernelFrameTableId = Shader.PropertyToID("_FrameTable");
@@ -63,7 +65,7 @@ namespace Impostors
         private static ComputeShader _stateShader;
         private static StateKernels _kernels;
 
-        // Impostor and fade materials of each prototype, which carry its state offset.
+        // Every tier and fade material of each prototype, which carry its state offset; the first is the High tier's.
         private readonly List<Material[]> _stateMaterials = new();
 
         // Prototype of each entry of _proxyLods.
@@ -124,14 +126,14 @@ namespace Impostors
             }
         }
 
-        private void TrackStateMaterials(int prototype, Material material, Material fadeMaterial)
+        private void TrackStateMaterials(int prototype, Material[] materials)
         {
             while (_stateMaterials.Count <= prototype)
             {
                 _stateMaterials.Add(null);
             }
 
-            _stateMaterials[prototype] = fadeMaterial ? new[] { material, fadeMaterial } : new[] { material };
+            _stateMaterials[prototype] = materials;
         }
 
         private void ClearInstanceState()
@@ -257,6 +259,7 @@ namespace Impostors
                 view.CameraPosition.z, view.Orthographic ? 1 : 0));
             cmd.SetComputeVectorParam(shader, CameraBackId, view.CameraBack);
             cmd.SetComputeFloatParam(shader, ProjectionScaleId, view.ProjectionScale);
+            cmd.SetComputeFloatParam(shader, LodScaleId, view.LodScale);
             cmd.SetComputeBufferParam(shader, _kernels.CameraVisible, StateId, _cameraState);
             cmd.SetComputeBufferParam(shader, _kernels.CameraAll, StateId, _cameraState);
             cmd.SetComputeBufferParam(shader, _kernels.LightVisible, StateId, _lightState);
@@ -312,9 +315,7 @@ namespace Impostors
                 cmd.SetComputeVectorParam(shader, ImpostorShaderProperties.CaptureCenter, source.GetVector(ImpostorShaderProperties.CaptureCenter));
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.CaptureRadius, source.GetFloat(ImpostorShaderProperties.CaptureRadius));
                 cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.Frames, source.GetFloat(ImpostorShaderProperties.Frames));
-                cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.DetailFullPixels, source.GetFloat(ImpostorShaderProperties.DetailFullPixels));
-                cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.DetailReducedPixels, source.GetFloat(ImpostorShaderProperties.DetailReducedPixels));
-                cmd.SetComputeFloatParam(shader, ImpostorShaderProperties.SingleViewAtLowestDetail, source.GetFloat(ImpostorShaderProperties.SingleViewAtLowestDetail));
+                cmd.SetComputeVectorParam(shader, ImpostorShaderProperties.TierHeights, source.GetVector(ImpostorShaderProperties.TierHeights));
                 // The frame rows are cheap (one thread per frame) and follow rebakes without any bookkeeping.
                 Texture rectangles = source.GetTexture(ImpostorShaderProperties.FrameRectangles);
                 cmd.SetComputeTextureParam(shader, _kernels.FrameTable, ImpostorShaderProperties.FrameRectangles,

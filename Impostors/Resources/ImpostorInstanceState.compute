@@ -29,13 +29,12 @@ float4 _CameraPositionWS;     // w: 1 for orthographic cameras
 float4 _CameraBackWS;         // towards an orthographic camera
 float4 _MainLightDirectionWS; // towards the light; w: 1 when the prototype samples a self-shadow volume
 float _ProjectionScale;       // |P[1][1]| * native screen height in pixels
+float _LodScale;              // the camera's LOD factor (ImpostorLodSelection.CameraFactor), including the LOD bias
 
 float4 _CaptureCenter;
 float _CaptureRadius;
 float _Frames;
-float _DetailFullPixels;
-float _DetailReducedPixels;
-float _SingleViewAtLowestDetail;
+float4 _ImpostorTierHeights; // Medium and Low transition screen heights, LOD size
 
 // FrameTable: the prototype's view rows (ImpostorFrameRows), three per frame from _FrameTableOffset frames on.
 RWStructuredBuffer<float4> _FrameTable;
@@ -82,15 +81,17 @@ void BuildCamera(uint slot)
     float cell, upper; float2 fraction;
     ImpostorSelectCell(direction, _Frames, cell, upper, fraction);
 
-    float projected = _CaptureRadius * _ProjectionScale;
-    float pixels = orthographic ? projected * length(LoadMatrix(_ReservedBytes + slot * 48)[0].xyz)
+    // The screen height LOD selection compares with the tier transitions, so detail is 1 where Medium starts and 0 where
+    // Low starts. Only the Medium tier reads it; High is always above and Low always below.
+    float projected = _ImpostorTierHeights.z * _LodScale;
+    float height = orthographic ? projected * length(LoadMatrix(_ReservedBytes + slot * 48)[0].xyz)
         : projected / max(length(cameraOS - _CaptureCenter.xyz), .001);
-    float detail = ImpostorDetailFromPixels(pixels, _DetailFullPixels, _DetailReducedPixels);
-    // The view weights' detail focus and Single View pick happen here, once per instance; every pass that reads this
-    // state decodes the stored fraction as is. The weights always sum to 1, so the fraction holds them exactly.
-    bool single = _SingleViewAtLowestDetail > .5 && detail <= 0;
-    float3 weights = FocusViewFrames(ImpostorCellWeights(fraction, upper), detail);
-    fraction = ImpostorCellFraction(single ? ImpostorHeaviestFrame(weights) : weights, upper);
+    float detail = ImpostorDetailFromHeight(height, _ImpostorTierHeights.x, _ImpostorTierHeights.y);
+    // The view weights' detail focus happens here, once per instance; every pass that reads this state decodes the
+    // stored fraction as is. The weights always sum to 1, so the fraction holds them exactly. Low picks its one view
+    // per pixel from these (ImpostorKeepHeaviest).
+    bool lowest = detail <= 0;
+    fraction = ImpostorCellFraction(FocusViewFrames(ImpostorCellWeights(fraction, upper), detail), upper);
 
     float sunCell = 0, sunUpper = 0; float2 sunFraction = 0; bool sunVisible = false;
     if (_MainLightDirectionWS.w > .5)
@@ -100,8 +101,8 @@ void BuildCamera(uint slot)
         sun *= rsqrt(max(lengthSquared, 0.000001));
         sunVisible = lengthSquared > 0.000001 && sun.y > 0;
         ImpostorSelectCell(sun, _Frames, sunCell, sunUpper, sunFraction);
-        // Single View also keeps only the self-shadow volume's heaviest sun frame, so each pixel samples it once.
-        if (single) sunFraction = ImpostorCellFraction(ImpostorHeaviestFrame(ImpostorCellWeights(sunFraction, sunUpper)), sunUpper);
+        // At the lowest detail only the self-shadow volume's heaviest sun frame is kept, so each pixel samples it once.
+        if (lowest) sunFraction = ImpostorCellFraction(ImpostorHeaviestFrame(ImpostorCellWeights(sunFraction, sunUpper)), sunUpper);
     }
 
     uint flags = ImpostorPackCell(cell, upper) | (ImpostorPackCell(sunCell, sunUpper) << 15)

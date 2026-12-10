@@ -45,14 +45,36 @@ namespace Impostors.Data
         /// <summary>Camera strip levels the bake filled, one bit per entry of <see cref="ImpostorStripLayout.ROWS"/>.</summary>
         public int StripLevels;
 
-        /// <summary>
-        /// Rows of each camera strip level's mesh, chosen by the bake for the fewest expected lanes; consecutive levels with
-        /// the same count are drawn as one level with one mesh.
-        /// </summary>
+        /// <summary>Rows of each camera strip level's mesh, chosen by the bake for the fewest expected lanes.</summary>
         public Vector3Int StripRowCounts;
 
         /// <summary>Lowest screen height each camera strip level was baked for.</summary>
         public Vector4 StripScreenHeights;
+
+        /// <summary>
+        /// Screen heights where the Medium and Low tiers start (<see cref="ImpostorTier"/>), copied from the Impostor
+        /// component. Each camera strip level is one tier, baked for that tier's screen sizes.
+        /// </summary>
+        public Vector2 TierScreenHeights = new(Impostor.DEFAULT_MEDIUM_SCREEN_HEIGHT, Impostor.DEFAULT_LOW_SCREEN_HEIGHT);
+
+        /// <summary>
+        /// The Medium and Low tier materials: variants of <see cref="Material"/> that only select their tier. Created by the
+        /// editor, so that builds keep the tiers' shader variants.
+        /// </summary>
+        public Material MediumMaterial;
+        public Material LowMaterial;
+
+        /// <summary>The material a tier draws with; the impostor material itself for High or a missing tier material.</summary>
+        public Material TierMaterial(ImpostorTier tier)
+        {
+            Material material = tier switch
+            {
+                ImpostorTier.Medium => MediumMaterial,
+                ImpostorTier.Low => LowMaterial,
+                _ => null,
+            };
+            return material ? material : Material;
+        }
 
         [SerializeReference]
         public ImpostorLodData LodData;

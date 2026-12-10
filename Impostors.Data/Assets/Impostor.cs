@@ -19,6 +19,20 @@ namespace Impostors.Data
             + "own shadow settings. Whether impostors receive shadows is set on their material.")]
         public bool CastShadows = true;
 
+        public const float DEFAULT_MEDIUM_SCREEN_HEIGHT = .05f;
+        public const float DEFAULT_LOW_SCREEN_HEIGHT = .012f;
+
+        [Tooltip("Screen height, as a share of the screen like LODGroup transitions, below which impostors draw the Medium "
+            + "tier: up to four strip rows and blended views without parallax, focusing towards a single view as they "
+            + "shrink. Above it they draw the High tier: up to eight rows, three views with parallax.")]
+        [Range(0, 1)]
+        public float MediumScreenHeight = DEFAULT_MEDIUM_SCREEN_HEIGHT;
+
+        [Tooltip("Screen height below which impostors draw the Low tier: a quad and only the nearest view, with a lean "
+            + "shader. Trees there switch views instead of blending as the camera moves.")]
+        [Range(0, 1)]
+        public float LowScreenHeight = DEFAULT_LOW_SCREEN_HEIGHT;
+
         /// <summary>
         /// Whether baked entities cast realtime shadows: only with Cast Shadows on and when every renderer of every LOD
         /// casts shadows.

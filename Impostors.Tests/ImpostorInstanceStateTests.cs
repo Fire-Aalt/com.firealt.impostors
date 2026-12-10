@@ -55,6 +55,8 @@ namespace Impostors.Tests
                 MainLightDirection = new Vector3(.3f, .8f, .2f).normalized,
                 HasMainLight = true,
                 ProjectionScale = 1.7f * 1080,
+                // Far enough that the Medium tier's detail lies between its transitions.
+                LodScale = 1.6f,
             };
             uint[] camera = Dispatch(view, "_cameraState");
             Material material = StateMaterial();
@@ -67,20 +69,17 @@ namespace Impostors.Tests
             SelectCell((view.CameraPosition - center).normalized, frames, out uint cell, out Vector2 fraction);
             Assert.That(camera[3] & 32767u, Is.EqualTo(cell));
 
-            float projected = material.GetFloat(ImpostorShaderProperties.CaptureRadius) * view.ProjectionScale;
-            float pixels = projected / Mathf.Max((view.CameraPosition - center).magnitude, .001f);
-            float full = material.GetFloat(ImpostorShaderProperties.DetailFullPixels);
-            float reduced = material.GetFloat(ImpostorShaderProperties.DetailReducedPixels);
-            float detail = Mathf.Clamp01((pixels - reduced) / Mathf.Max(full - reduced, .001f));
+            // Detail measures screen height like LOD selection: LOD size over distance times the camera's LOD factor,
+            // 1 at the Medium transition and 0 at the Low one.
+            Vector4 tiers = material.GetVector(ImpostorShaderProperties.TierHeights);
+            float height = tiers.z * view.LodScale / Mathf.Max((view.CameraPosition - center).magnitude, .001f);
+            float detail = Mathf.Clamp01((height - tiers.y) / Mathf.Max(tiers.x - tiers.y, 1e-6f));
+            Assert.That(detail, Is.GreaterThan(0).And.LessThan(1), "the camera should sit inside the Medium tier");
             Assert.That(F(camera[6]), Is.EqualTo(detail).Within(1e-5f));
 
-            // The state holds the weights after the per-vertex path's detail focus and Single View pick.
+            // The state holds the weights after the per-vertex path's detail focus.
             bool upper = (cell & 16384u) != 0;
             Vector3 expected = FocusViewFrames(CellWeights(fraction, upper), detail);
-            if (material.GetFloat(ImpostorShaderProperties.SingleViewAtLowestDetail) > .5f && detail <= 0)
-            {
-                expected = Heaviest(expected);
-            }
 
             Vector3 stored = CellWeights(new Vector2(F(camera[4]), F(camera[5])), upper);
             Assert.That(Vector3.Distance(stored, expected), Is.LessThan(1e-5f), $"stored {stored}, expected {expected}");
@@ -190,12 +189,6 @@ namespace Impostors.Tests
             float largest = Mathf.Max(weights.x, Mathf.Max(weights.y, weights.z));
             Vector3 focused = Vector3.Max(weights - Vector3.one * (largest * FOCUS * (1 - detail)), Vector3.zero);
             return focused / (focused.x + focused.y + focused.z);
-        }
-
-        private static Vector3 Heaviest(Vector3 w)
-        {
-            float total = w.x + w.y + w.z;
-            return w.x >= w.y && w.x >= w.z ? new Vector3(total, 0, 0) : w.y >= w.z ? new Vector3(0, total, 0) : new Vector3(0, 0, total);
         }
     }
 }

@@ -223,6 +223,7 @@ namespace Impostors
             }
 
             material = new Material(source) { hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
+            DetachVariant(material);
             owned.Add(source, material);
             _materials.Add(material);
             TrackMaterial(source, material);
@@ -300,17 +301,25 @@ namespace Impostors
             return new MetadataValue { NameID = property, Value = PER_INSTANCE_METADATA_FLAG | (uint)offset };
         }
 
-        private Material CreateImpostorMaterial(ImpostorDefinition definition, bool nativeFade = false)
+        /// <summary>
+        /// A runtime copy of a tier's material: the definition's tier material, a variant of the impostor material, or the
+        /// impostor material itself where the editor has not created one yet. Either way the copy selects the tier.
+        /// </summary>
+        private Material CreateImpostorMaterial(ImpostorDefinition definition, ImpostorTier tier, bool nativeFade = false)
         {
-            var material = new Material(definition.Material) { hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
+            Material source = definition.TierMaterial(tier);
+            var material = new Material(source) { hideFlags = HideFlags.HideAndDontSave, enableInstancing = true };
+            DetachVariant(material);
             _materials.Add(material);
-            ConfigureImpostorMaterial(material, definition);
-            TrackMaterial(definition.Material, material, definition, nativeFade);
+            ConfigureImpostorMaterial(material, definition, tier);
+            TrackMaterial(source, material, definition, nativeFade, tier);
             return material;
         }
 
-        private static void ConfigureImpostorMaterial(Material material, ImpostorDefinition definition)
+        private static void ConfigureImpostorMaterial(Material material, ImpostorDefinition definition, ImpostorTier tier)
         {
+            material.SetFloat(ImpostorShaderProperties.Tier, (float)tier);
+            material.SetVector(ImpostorShaderProperties.TierHeights, TierHeights(definition));
             ImpostorMaterialControls.ApplyKeywords(material);
             material.SetFloat(ImpostorShaderProperties.Cutoff, definition.Cutoff);
             Unity.Mathematics.float3 thinning = FarThinningOf(definition);
@@ -327,6 +336,28 @@ namespace Impostors
             }
 
             ImpostorProxy.ConfigureProxyBounds(material, definition);
+        }
+
+        /// <summary>
+        /// A copy of a Material Variant (the Medium and Low tier materials) is a variant too, and Unity refuses to change
+        /// a variant's shader. Runtime copies follow their source by copying it instead, so they drop the parent and keep
+        /// their values.
+        /// </summary>
+        private static void DetachVariant(Material material)
+        {
+#if UNITY_EDITOR
+            if (material.parent)
+            {
+                material.parent = null;
+            }
+#endif
+        }
+
+        /// <summary>Medium and Low transitions, and the LOD size that culling measures screen height with.</summary>
+        internal static Vector4 TierHeights(ImpostorDefinition definition)
+        {
+            float size = definition.LodData != null && definition.LodData.Size > 0 ? definition.LodData.Size : 1;
+            return new Vector4(definition.TierScreenHeights.x, definition.TierScreenHeights.y, size);
         }
 
         /// <summary>Orders placements by spatial tile, then by position, so instantiated chunks stay spatially compact.</summary>

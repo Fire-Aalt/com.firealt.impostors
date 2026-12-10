@@ -41,7 +41,9 @@ float4 _HueVariation, _SpecularTint, _EmissionTint;
 float _SpecularStrength, _SmoothnessOffset, _OcclusionContrast, _OcclusionOffset, _EmissionStrength;
 float _NormalStrength, _MetallicInfluence;
 float _SelfShadowNormalBias, _SelfShadowPower;
-float _DetailFullPixels, _DetailReducedPixels, _SingleViewAtLowestDetail;
+// The material's ImpostorTier; x Medium and y Low transition screen heights, z the LOD size they are relative to.
+float _ImpostorTier;
+float4 _ImpostorTierHeights;
 float4 _SelfShadowInterior, _SelfShadowPadding;
 float4 _SubsurfaceScatteringTint;
 float _SubsurfaceScatteringStrength, _SubsurfaceScatteringRoughness, _SubsurfaceScatteringAmbient;
@@ -81,6 +83,22 @@ float3 ImpostorWorldToObject(float3 positionWS){
 }
 float3 ImpostorObjectToWorldNormal(float3 normalOS){return normalize(mul((float3x3)GetObjectToWorldMatrix(),normalOS));}
 float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(p.y));float t=saturate(-n.z);n.xy+=float2(n.x>=0?-t:t,n.y>=0?-t:t);return normalize(n);}
+// Impostor tiers (ImpostorTier): each tier draws with the impostor material plus its tier keyword, which only camera
+// passes declare. Compiling out what a tier never does also lets the GPU allocate fewer registers for it, so more
+// pixels hide fetch latency. Shadow casters, picking, selection and bake captures draw every tier at full detail.
+#if defined(_IMPOSTOR_TIER_LOW)
+#define IMPOSTOR_TIER_LOW
+#elif defined(_IMPOSTOR_TIER_MEDIUM)
+#define IMPOSTOR_TIER_MEDIUM
+#endif
+// Only Medium varies its detail per instance: High is always full detail, Low always the lowest.
+#if defined(IMPOSTOR_TIER_MEDIUM)
+#define IMPOSTOR_CAMERA_DETAIL
+#endif
+// Low reads one view, and the self-shadow volume only at the heaviest sun frame.
+#if defined(IMPOSTOR_TIER_LOW)
+#define IMPOSTOR_SELF_SHADOW_FRAMES 1
+#endif
 #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEPTH_ONLY) && !defined(IMPOSTOR_NORMALS)
 #define IMPOSTOR_FORWARD_SELF_SHADOW
 // The owned forward pass serves single-sample targets only, and an exported coverage mask could cost it early depth tests.
@@ -89,10 +107,6 @@ float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(
 #endif
 #include "ImpostorSelfShadowProjection.hlsl"
 #endif
-// Picking and selection render into tiny targets, where a size-based detail level would be meaningless.
-#if !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS)
-#define IMPOSTOR_CAMERA_DETAIL
-#endif
 // Camera passes and the main light's shadow caster read per-instance view state that ImpostorInstanceState.compute
 // wrote once per instance, instead of rebuilding it at every proxy vertex and interpolating ten attribute slots. The
 // renderer feature enables the keyword around the views it computed. Every other view (cameras without the feature,
@@ -100,7 +114,7 @@ float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(
 #if defined(_IMPOSTOR_INSTANCE_STATE) && defined(DOTS_INSTANCING_ON) && !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(SCENEPICKINGPASS) && !defined(SCENESELECTIONPASS) && !(defined(IMPOSTOR_SHADOW) && defined(_CASTING_PUNCTUAL_LIGHT_SHADOW))
 #define IMPOSTOR_USE_STATE
 #endif
-#if defined(IMPOSTOR_USE_STATE) && defined(IMPOSTOR_CAMERA_DETAIL)
+#if defined(IMPOSTOR_USE_STATE) && defined(IMPOSTOR_TIER_LOW)
 #define IMPOSTOR_SINGLE_VARYING
 #endif
 struct Attributes{float3 positionOS:POSITION;UNITY_VERTEX_INPUT_INSTANCE_ID};
@@ -275,14 +289,16 @@ bool ImpostorQuadOwnedByOthers(bool owner){
  return other>.5&&ddx_fine(other)==0&&ddy_fine(other)==0&&ddx_fine(ddy_fine(other))==0;
 }
 #endif
-// 1 keeps full parallax and frame blending, 0 is the cheapest representation.
-// Driven by the tree's projected diameter at the camera's resolution, so the
-// feature's Render Scale does not change the view at the end of a LOD fade.
+// The Medium tier's detail: 1 where Medium starts, 0 where Low starts, by the screen height LOD selection compares with
+// the tier transitions (ImpostorLodSelection: LOD size over distance, times the camera's LOD factor). Set by the world
+// renderer: QualitySettings.lodBias.
+float _ImpostorLodBias;
 float ImpostorDetail(float3 cameraOS)
 {
- float projected=_CaptureRadius*abs(UNITY_MATRIX_P[1][1])*IMPOSTOR_DETAIL_SCREEN_HEIGHT;
- float pixels=unity_OrthoParams.w>.5?projected*length(GetObjectToWorldMatrix()[0].xyz):projected/max(length(cameraOS-_CaptureCenter.xyz),.001);
- return ImpostorDetailFromPixels(pixels,_DetailFullPixels,_DetailReducedPixels);
+ float factor=abs(UNITY_MATRIX_P[1][1])*.5*(_ImpostorLodBias>0?_ImpostorLodBias:1);
+ float height=_ImpostorTierHeights.z*factor*(unity_OrthoParams.w>.5?length(GetObjectToWorldMatrix()[0].xyz)
+  :rcp(max(length(cameraOS-_CaptureCenter.xyz),.001)));
+ return ImpostorDetailFromHeight(height,_ImpostorTierHeights.x,_ImpostorTierHeights.y);
 }
 
 // Set by the renderer feature: 1 while Impostor Normals Mode is disabled.
@@ -295,25 +311,15 @@ float4 LoadViewRectangle(float frame)
 }
 
 // Per-instance view state, from the varyings or from the instance state buffer.
-#ifdef IMPOSTOR_CAMERA_DETAIL
-// At the lowest detail, the material can keep only the heaviest view: the other two views' fetches are skipped, which
-// saves about a sixth of the fragment cost of small trees, but the view now switches instead of blending as the
-// camera moves. Every view the strip rows were baked from still lies inside them.
-float3 ImpostorFocusCameraViews(float3 weights,float detail){
- weights=FocusViewFrames(weights,detail);
- [branch]if(_SingleViewAtLowestDetail>.5&&detail<=0){
-  weights=ImpostorHeaviestFrame(weights);
- }
- return weights;
+// Medium keeps only the self-shadow volume's heaviest sun frame once its detail reaches 0, like the instance state
+// compute. The weights' sum moves to that frame, so the unshadowed remainder 1-sum stays the same.
+float3 ImpostorFocusSunFrames(float3 weights,float detail){return detail<=0?ImpostorHeaviestFrame(weights):weights;}
+// Low moves the heaviest frame into the first slot with the whole weight, so its lean paths only ever read slot x. The
+// vertex and fragment stages pick with this same function, so they always agree.
+void ImpostorKeepHeaviest(inout float3 frames,inout float3 weights){
+ float frame=weights.x>=weights.y&&weights.x>=weights.z?frames.x:weights.y>=weights.z?frames.y:frames.z;
+ frames=frame;weights=float3(weights.x+weights.y+weights.z,0,0);
 }
-// The same switch keeps only the self-shadow volume's heaviest sun frame. Instance state does both once per instance in
-// ImpostorInstanceState.compute; these serve the per-vertex path. The weights' sum moves to that frame, so the
-// unshadowed remainder 1-sum stays the same.
-float3 ImpostorFocusSunFrames(float3 weights,float detail){
- [branch]if(_SingleViewAtLowestDetail>.5&&detail<=0)weights=ImpostorHeaviestFrame(weights);
- return weights;
-}
-#endif
 struct ImpostorInstanceView{float3 originOS,directionOS,frames,weights;float4 rect0,rect1,rect2;float detail,hue;
 #if defined(IMPOSTOR_SINGLE_VARYING)
 float4 singleView;
@@ -360,9 +366,17 @@ ImpostorInstanceView LoadInstanceView(uint4 s0,uint4 s1){
  bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
  ImpostorInstanceView iv=(ImpostorInstanceView)0;
  iv.originOS=parallel?0:asfloat(s0.xyz);iv.directionOS=parallel?asfloat(s0.xyz):0;
- iv.frames=ImpostorUnpackFrames(s0.w,_Frames);iv.detail=asfloat(s1.z);
  // Camera state already holds the detail-focused weights (ImpostorInstanceState.compute); light state is unfocused.
- iv.weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w));
+ // Into locals: DXC (Vulkan) crashes when an out argument is a member of the struct this function returns.
+ float3 frames=ImpostorUnpackFrames(s0.w,_Frames),weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w));
+ #if defined(IMPOSTOR_TIER_LOW)
+ ImpostorKeepHeaviest(frames,weights);iv.detail=0;
+ #elif defined(IMPOSTOR_TIER_MEDIUM)
+ iv.detail=asfloat(s1.z);
+ #else
+ iv.detail=1;
+ #endif
+ iv.frames=frames;iv.weights=weights;
  // Views without weight are never sampled, and at low detail most instances keep one or two.
  // Views read their rows from the frame table when they are prepared (ImpostorViewRows), which keeps them out of the
  // registers until then.
@@ -370,9 +384,13 @@ ImpostorInstanceView LoadInstanceView(uint4 s0,uint4 s1){
  iv.hue=ImpostorHueSeed(TransformObjectToWorld(float3(0,0,0)));
  #endif
  #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
- iv.selfShadow.frames=ImpostorUnpackFrames(s0.w>>15,_Frames);
- // The state compute already kept only the heaviest sun frame where Single View applies.
- iv.selfShadow.weights=(s0.w&IMPOSTOR_STATE_SUN)!=0?ImpostorCellWeights(ImpostorUnpackHalves(s1.w),ImpostorCellUpper(s0.w>>15)):0;
+ // The state compute already kept only the heaviest sun frame where detail reached 0.
+ float3 sunFrames=ImpostorUnpackFrames(s0.w>>15,_Frames);
+ float3 sunWeights=(s0.w&IMPOSTOR_STATE_SUN)!=0?ImpostorCellWeights(ImpostorUnpackHalves(s1.w),ImpostorCellUpper(s0.w>>15)):0;
+ #if defined(IMPOSTOR_TIER_LOW)
+ ImpostorKeepHeaviest(sunFrames,sunWeights);
+ #endif
+ iv.selfShadow.frames=sunFrames;iv.selfShadow.weights=sunWeights;
  #endif
  return iv;
 }
@@ -494,17 +512,16 @@ bool ImpostorThinnedOut(){
 }
 #endif
 #if defined(IMPOSTOR_SINGLE_VARYING)
-// A Single View instance's plane hit, from the vertex stage. With q the unnormalized ray (P-O for perspective, the view
+// The Low tier's plane hit, from the vertex stage. With q the unnormalized ray (P-O for perspective, the view
 // direction for parallel rays), W=dot(q,d) and D=d.w-dot(origin,d): the hit is origin+q*D/W, and W, D and uv*W are all
 // affine in the proxy position P, so perspective-correct interpolation reproduces them exactly. One divide per pixel
 // then replaces the frame rows' fetch, which waited on the state, and the ray-plane setup. Lowest detail skips the
-// parallax correction, which is the only other use of the rows.
+// parallax correction, which is the only other use of the rows. Low tier only, where every instance reads one view.
 float4 ImpostorSingleViewVarying(float3 positionOS){
- [branch]if(_SingleViewAtLowestDetail<=.5)return 0;
  uint4 s0,s1;LoadInstanceState(s0,s1);
- [branch]if(asfloat(s1.z)>0)return 0;
  float3 weights=ImpostorCellWeights(asfloat(s1.xy),ImpostorCellUpper(s0.w)),frames=ImpostorUnpackFrames(s0.w,_Frames);
- ImpostorFrameRows rows=LoadFrameRows(weights.x>0?frames.x:weights.y>0?frames.y:frames.z);
+ ImpostorKeepHeaviest(frames,weights);
+ ImpostorFrameRows rows=LoadFrameRows(frames.x);
  bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
  float3 q=parallel?asfloat(s0.xyz):positionOS-asfloat(s0.xyz);
  float3 origin=parallel?positionOS-q*(_CaptureRadius*4):asfloat(s0.xyz);
@@ -571,15 +588,21 @@ Varyings Vert(Attributes v){
  // DXC (Vulkan) crashes when an out argument is a member of the struct this function returns, so select into locals.
  float3 frames,weights;SelectViewFrames(direction,frames,weights);o.frames=frames;o.weights=weights;
  o.detail=1;
- #ifdef IMPOSTOR_CAMERA_DETAIL
+ #if defined(IMPOSTOR_TIER_MEDIUM)
  o.detail=ImpostorDetail(cameraOS);
- o.weights=ImpostorFocusCameraViews(o.weights,o.detail);
+ o.weights=FocusViewFrames(o.weights,o.detail);
+ #elif defined(IMPOSTOR_TIER_LOW)
+ o.detail=0;
+ ImpostorKeepHeaviest(frames,weights);o.frames=frames;o.weights=weights;
  #endif
  o.rect0=LoadViewRectangle(o.frames.x);o.rect1=LoadViewRectangle(o.frames.y);o.rect2=LoadViewRectangle(o.frames.z);
  #ifdef IMPOSTOR_FORWARD_SELF_SHADOW
  o.selfShadow=BuildSelfShadowVaryings();
- #ifdef IMPOSTOR_CAMERA_DETAIL
+ #if defined(IMPOSTOR_TIER_MEDIUM)
  o.selfShadow.weights=ImpostorFocusSunFrames(o.selfShadow.weights,o.detail);
+ #elif defined(IMPOSTOR_TIER_LOW)
+ {float3 sunFrames=o.selfShadow.frames,sunWeights=o.selfShadow.weights;ImpostorKeepHeaviest(sunFrames,sunWeights);
+  o.selfShadow.frames=sunFrames;o.selfShadow.weights=sunWeights;}
  #endif
  #endif
  return o;
@@ -656,8 +679,10 @@ void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,in
  // Depth and colour share the coverage mip limit, so a silhouette and its depth come from the same level.
  float2 coverageDx=view.uvDx*view.coverageScale,coverageDy=view.uvDy*view.coverageScale;
  float depth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,view.uv,view.frame,coverageDx*.5,coverageDy*.5).r;
- // At zero detail the first depth read doubles as the surface depth and parallax is skipped.
+ // At zero detail the first depth read doubles as the surface depth and parallax is skipped. Medium and Low never
+ // correct parallax, so their shaders hold none of it.
  float2 uv=view.uv;float surfaceDepth=depth;
+ #if !defined(IMPOSTOR_TIER_MEDIUM) && !defined(IMPOSTOR_TIER_LOW)
  [branch]if(detail>0){
   float t=view.time+((depth*2-1)*_CaptureRadius)/view.denominator;
   float3 x=origin+ray*t;
@@ -667,6 +692,7 @@ void SampleView(inout ImpostorView view,float3 origin,float3 ray,float detail,in
   // the unrelated texel used to calculate the single UV correction.
   surfaceDepth=SAMPLE_TEXTURE2D_ARRAY_GRAD(_DepthArray,sampler_PointClamp,uv,view.frame,coverageDx*.5,coverageDy*.5).r;
  }
+ #endif
  view.color=SAMPLE_TEXTURE2D_ARRAY_GRAD(_BaseArray,sampler_BaseArray,uv,view.frame,coverageDx,coverageDy);
  view.valid=all(uv>=_Border)&&all(uv<=1-_Border)&&depth>0.00002&&surfaceDepth>0.00002?1:0;
  view.hitTime=view.time+((surfaceDepth*2-1)*_CaptureRadius)/view.denominator;
@@ -719,20 +745,22 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  ImpostorView view0=(ImpostorView)0,view1=(ImpostorView)0,view2=(ImpostorView)0;
  // A view without weight is skipped whole. Weights belong to the instance, so every lane of a pixel quad takes the same
  // branch and the derivatives inside PrepareView stay defined. In the pit this saved about 5% of the GPU frame.
+ #if defined(IMPOSTOR_TIER_LOW)
+ // Low: the heaviest view alone, which ImpostorKeepHeaviest put in the first slot.
  #if defined(IMPOSTOR_SINGLE_VARYING)
- [branch]if(_SingleViewAtLowestDetail>.5&&iv.detail<=0)
-  view0=PrepareSingleView(iv.weights.x>0?iv.frames.x:iv.weights.y>0?iv.frames.y:iv.frames.z,
-   iv.weights.x+iv.weights.y+iv.weights.z,iv.singleView,dot(iv.directionOS,iv.directionOS)>.5?1:proxyInterval.x);
- else
+ view0=PrepareSingleView(iv.frames.x,iv.weights.x,iv.singleView,dot(iv.directionOS,iv.directionOS)>.5?1:proxyInterval.x);
+ #else
+ view0=PrepareView(iv.frames.x,iv.weights.x,iv.rect0,origin,ray);
  #endif
- {
+ SampleView(view0,origin,ray,0,h,nearestHit);
+ #else
  [branch]if(iv.weights.x>0)view0=PrepareView(iv.frames.x,iv.weights.x,iv.rect0,origin,ray);
  [branch]if(iv.weights.y>0)view1=PrepareView(iv.frames.y,iv.weights.y,iv.rect1,origin,ray);
  [branch]if(iv.weights.z>0)view2=PrepareView(iv.frames.z,iv.weights.z,iv.rect2,origin,ray);
- }
  SampleView(view0,origin,ray,iv.detail,h,nearestHit);
  SampleView(view1,origin,ray,iv.detail,h,nearestHit);
  SampleView(view2,origin,ray,iv.detail,h,nearestHit);
+ #endif
  float tolerance=max(_CaptureRadius*.08,(length(ddx(positionOS))+length(ddy(positionOS)))*2);
  // Resolve coverage before fetching surface attributes. Explicit gradients and
  // the depth tolerance are already available for every quad lane before clip.
@@ -751,8 +779,12 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  clip(proxyInterval.y-max(proxyInterval.x,0));
  // Normal, AO and reflectance change slowly between neighbouring views, so read them only from
  // frames near the strongest one. Weights reach zero continuously, so a frame leaves without a pop.
+ #if defined(IMPOSTOR_TIER_LOW)
+ float3 surfaceFocus=float3(view0.weight*view0.color.a*view0.valid*(1-IMPOSTOR_FRAME_FOCUS),0,0);
+ #else
  float3 frameScores=float3(view0.weight*view0.color.a*view0.valid,view1.weight*view1.color.a*view1.valid,view2.weight*view2.color.a*view2.valid);
  float3 surfaceFocus=max(frameScores-max(frameScores.x,max(frameScores.y,frameScores.z))*IMPOSTOR_FRAME_FOCUS,0);
+ #endif
  #if defined(IMPOSTOR_NORMALS)
  // At the lowest detail the depth-normals pass writes a normal facing the viewer and skips the surface fetches. Such
  // trees span only a few SSAO samples, and in the valley views the image did not change; the pit's GPU frame fell
@@ -763,8 +795,10 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  #endif
  float surfaceWeight=0;
  AccumulateView(view0,surfaceFocus.x,nearestHit,tolerance,h,weight,distance,surfaceWeight);
+ #if !defined(IMPOSTOR_TIER_LOW)
  AccumulateView(view1,surfaceFocus.y,nearestHit,tolerance,h,weight,distance,surfaceWeight);
  AccumulateView(view2,surfaceFocus.z,nearestHit,tolerance,h,weight,distance,surfaceWeight);
+ #endif
  float inv=rcp(max(weight,.00001));h.albedo*=inv;
  #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_DEPTH_ONLY)
  float surfaceInv=rcp(max(surfaceWeight,.00001));

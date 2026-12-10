@@ -183,12 +183,30 @@ Each baked prefab has its own impostor material. All controls are neutral by def
 | Material detail       | Smoothness scale and offset, normal strength, metallic influence.                          |
 | Captured AO           | Strength, contrast and offset.                                                             |
 | Emission              | Emission tint and strength.                                                                |
-| Advanced › Distance   | Fades parallax and view blending by projected size.                                        |
 | Advanced › Subsurface | Optional sun-transmission lobe that replaces subsurface lighting the capture omits.        |
 | Advanced › Shadows    | Realtime receiver bias, and strength, normal bias and response of baked self-shadows.      |
 
+Distance detail is set per prefab on the **Impostor** component, not on the material (see [Impostor tiers](#impostor-tiers)).
 Material edits reach the scene on the next Editor update, including in Play mode and after Undo.
 Player code can call `RefreshMaterialProperties()`.
+
+### Impostor tiers
+
+The **Impostor** component's tier bar splits the impostor's range, from where it replaces the last mesh LOD down to
+nothing, into three tiers, like a `LODGroup` splits the mesh LODs. Drag the dividers or set **Medium below** and
+**Low (quad) below** as percentages of screen height (5% and 1.2% by default).
+
+| Tier       | Proxy             | Shading                                                                               |
+| ---------- | ----------------- | ------------------------------------------------------------------------------------- |
+| High       | Up to 8 strip rows | Three blended views with parallax and three self-shadow sun frames.                  |
+| Medium     | Up to 4 strip rows | No parallax. View blending fades to the heaviest view toward the Low transition.     |
+| Low (quad) | 1 row             | Only the heaviest view and sun frame, with no per-pixel view setup.                   |
+
+The Medium and Low tiers draw with their own materials: Material Variants of the impostor material, embedded in the
+prefab, that only override the tier. Every material setting therefore carries over, while the tier's keyword compiles
+the unused work out of the shader, which then needs fewer registers. Changing a transition rebakes only the strip
+rows, a short compute pass with no capture. **Tools > Impostors > Update Impostor Tiers** updates every prefab whose
+tiers are outdated, for example after a package update.
 
 ## How it works
 
@@ -225,11 +243,8 @@ Chunk bounds let culling reject distant groups before testing individual instanc
 A presentation system uploads only changed transforms, so unchanged populations upload nothing.
 
 Burst culling jobs select a mesh LOD or the impostor per instance and per view, including LOD crossfades.
-The impostor itself has three proxy levels, selected the same way by height on screen:
-the convex hull set by **Hull Detail**, a hull one detail step lower below **Reduced Hull Below**,
-and a single camera-facing quad below **Quad Below**.
-Every proxy encloses the captured surface, so switching levels changes cost but not the image.
-Small impostors are limited by triangle count rather than shading.
+The impostor itself has three tiers, selected the same way by height on screen (see [Impostor tiers](#impostor-tiers)).
+Each tier draws a camera-facing strip whose rows follow the outline the impostor can draw from the current view.
 Before the camera's shadows render, a compute pass writes each visible impostor's view selection once,
 for the camera and for the main light.
 The impostor shader then reads it instead of rebuilding it at every proxy vertex.

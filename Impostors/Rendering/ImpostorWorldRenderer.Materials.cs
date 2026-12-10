@@ -116,7 +116,7 @@ namespace Impostors
 #endif
 
         private void TrackMaterial(Material source, Material target, ImpostorDefinition definition = null,
-            bool nativeFade = false)
+            bool nativeFade = false, ImpostorTier tier = ImpostorTier.High)
         {
             var binding = new MaterialBinding
             {
@@ -127,6 +127,7 @@ namespace Impostors
                 Checksum = source.ComputeCRC(),
                 Cutoff = definition ? definition.Cutoff : 0,
                 NativeFade = nativeFade,
+                Tier = tier,
             };
             _materialBindings.Add(binding);
             if (definition)
@@ -148,6 +149,7 @@ namespace Impostors
 
             /// <summary>Draws crossfading impostors, which stay in URP's opaque pass at every Render Scale.</summary>
             public bool NativeFade;
+            public ImpostorTier Tier;
             public Vector3 FarThinning;
 
             /// <summary>Copies the source material when it changed since the last copy. Returns whether it did.</summary>
@@ -168,12 +170,13 @@ namespace Impostors
                     return false;
                 }
 
+                DetachVariant(Target);
                 Target.shader = Source.shader;
                 Target.CopyPropertiesFromMaterial(Source);
                 Target.enableInstancing = true;
                 if (Definition)
                 {
-                    ConfigureImpostorMaterial(Target, Definition);
+                    ConfigureImpostorMaterial(Target, Definition, Tier);
                     ApplyForwardPassState();
                     ApplyLiveShadows();
                 }

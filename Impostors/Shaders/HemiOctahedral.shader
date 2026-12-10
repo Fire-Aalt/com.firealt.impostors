@@ -37,9 +37,8 @@ Shader "Impostors/Hemi Octahedral" {
  [ToggleOff(_IMPOSTOR_RECEIVE_SHADOWS_OFF)] _ImpostorReceiveShadows("Receive shadows",Float)=1
  [HideInInspector] _ImpostorStateOffset("Instance state offset",Float)=0
  [HideInInspector] _ImpostorFrameTableOffset("Frame table offset",Float)=0
- _DetailFullPixels("Full detail above (px)",Range(0,1024))=160
- _DetailReducedPixels("Lowest detail below (px)",Range(0,1024))=64
- [ToggleUI] _SingleViewAtLowestDetail("Single view at lowest detail",Float)=0
+ [HideInInspector] _ImpostorTier("Impostor tier",Float)=0
+ [HideInInspector] _ImpostorTierHeights("Impostor tier screen heights",Vector)=(0.05,0.012,1,0)
  [HideInInspector] _SelfShadowVolume("Prefiltered self visibility",3D)="white"{}
  [HideInInspector] _SelfShadowInterior("Self-shadow interior",Vector)=(0,0,0,0)
  [HideInInspector] _SelfShadowPadding("Self-shadow padding",Vector)=(0,0,0,0)
@@ -101,6 +100,7 @@ Shader "Impostors/Hemi Octahedral" {
  // URP's opaque pass only keeps impostor pixels that this pass wrote, so it must never be skipped while compiling.
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma shader_feature_local _ _IMPOSTOR_TIER_MEDIUM _IMPOSTOR_TIER_LOW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -117,6 +117,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma shader_feature_local _ _IMPOSTOR_TIER_MEDIUM _IMPOSTOR_TIER_LOW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -135,6 +136,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma shader_feature_local _ _IMPOSTOR_TIER_MEDIUM _IMPOSTOR_TIER_LOW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag
@@ -153,6 +155,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma use_dxc vulkan
  #pragma editor_sync_compilation
  #pragma multi_compile _ _IMPOSTOR_INSTANCE_STATE
+ #pragma shader_feature_local _ _IMPOSTOR_TIER_MEDIUM _IMPOSTOR_TIER_LOW
  #pragma multi_compile _ LOD_FADE_CROSSFADE
  #pragma vertex Vert
  #pragma fragment Frag

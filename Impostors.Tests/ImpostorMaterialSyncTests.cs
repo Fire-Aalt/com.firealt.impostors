@@ -28,10 +28,13 @@ namespace Impostors.Tests
             _definition.LodData = null;
             _renderer = new ImpostorWorldRenderer();
             _renderer.SetData(new ImpostorRenderData(new[] { _definition }, new[] { new ImpostorInstance { Scale = 1 } }));
-            // Full hulls and the smaller proxies draw with separate copies of the impostor material.
+            // Each tier draws with its own copy of the impostor material.
             _live = Resources.FindObjectsOfTypeAll<Material>().Where(m => m != _source && m.name == _source.name).ToArray();
             _renderer.SynchronizeEntities();
         }
+
+        private static int TierCount(ImpostorDefinition definition) =>
+            Enumerable.Range(0, ImpostorStripLayout.CAMERA_LEVELS).Count(level => (definition.StripLevels & (1 << level)) != 0);
 
         [TearDown]
         public void TearDown()
@@ -66,7 +69,7 @@ namespace Impostors.Tests
             {
                 renderer.SetData(new ImpostorRenderData(new[] { definition }, new[] { new ImpostorInstance { Scale = 1 } }));
                 Material[] live = Resources.FindObjectsOfTypeAll<Material>().Where(m => m != source && m.name == source.name).ToArray();
-                Assert.That(live, Has.Length.EqualTo(2), "Fading impostors need their own material.");
+                Assert.That(live, Has.Length.EqualTo(TierCount(definition) + 1), "Fading impostors need their own material.");
                 Material fading = live.Single(m => !m.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE));
                 Material[] steady = live.Where(m => m != fading).ToArray();
 
@@ -104,7 +107,7 @@ namespace Impostors.Tests
                 yield return null;
             }
 
-            Assert.That(_live, Has.Length.EqualTo(1));
+            Assert.That(_live, Has.Length.EqualTo(TierCount(_definition)));
             Assert.That(_live.Select(m => m.GetFloat(ImpostorShaderProperties.SelfShadowStrength)), Has.All.EqualTo(.125f));
             Assert.That(_renderer.UploadedBytesLastSync, Is.Zero);
         }

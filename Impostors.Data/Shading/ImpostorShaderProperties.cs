@@ -87,14 +87,13 @@ namespace Impostors.Data
         public const string SHADOW_RECEIVER_BIAS_NAME = "_ShadowReceiverBias";
         public static readonly int ShadowReceiverBias = Shader.PropertyToID(SHADOW_RECEIVER_BIAS_NAME);
 
-        public const string DETAIL_FULL_PIXELS_NAME = "_DetailFullPixels";
-        public static readonly int DetailFullPixels = Shader.PropertyToID(DETAIL_FULL_PIXELS_NAME);
+        /// <summary>The material's <see cref="ImpostorTier"/>, which selects its tier keyword.</summary>
+        public const string TIER_NAME = "_ImpostorTier";
+        public static readonly int Tier = Shader.PropertyToID(TIER_NAME);
 
-        public const string DETAIL_REDUCED_PIXELS_NAME = "_DetailReducedPixels";
-        public static readonly int DetailReducedPixels = Shader.PropertyToID(DETAIL_REDUCED_PIXELS_NAME);
-
-        public const string SINGLE_VIEW_AT_LOWEST_DETAIL_NAME = "_SingleViewAtLowestDetail";
-        public static readonly int SingleViewAtLowestDetail = Shader.PropertyToID(SINGLE_VIEW_AT_LOWEST_DETAIL_NAME);
+        /// <summary>Medium and Low transition screen heights and the LOD size they are relative to.</summary>
+        public const string TIER_HEIGHTS_NAME = "_ImpostorTierHeights";
+        public static readonly int TierHeights = Shader.PropertyToID(TIER_HEIGHTS_NAME);
 
         public const string METALLIC_NAME = "_Metallic";
         public static readonly int Metallic = Shader.PropertyToID(METALLIC_NAME);
