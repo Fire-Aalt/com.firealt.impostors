@@ -94,6 +94,7 @@ namespace Impostors
         private SilhouettePass _silhouettePass;
         private PrepassHandoffPass _handoffPass;
         private DepthPass _depthPass;
+        private OwnedForwardPass _ownedForwardPass;
         private SceneDepthResetPass _resetPass;
         private ComputeShader _occlusionShader;
         private InstanceStatePass _instanceStatePass;
@@ -121,6 +122,8 @@ namespace Impostors
 
             _handoffPass = new PrepassHandoffPass { renderPassEvent = RenderPassEvent.BeforeRenderingPrePasses };
             _depthPass = new DepthPass { renderPassEvent = RenderPassEvent.AfterRenderingPrePasses };
+            // Enqueued before the reset pass, which ends the owner IDs' window at the same event.
+            _ownedForwardPass = new OwnedForwardPass { renderPassEvent = RenderPassEvent.AfterRenderingOpaques };
             _resetPass = new SceneDepthResetPass { renderPassEvent = RenderPassEvent.AfterRenderingOpaques };
             _offscreenPass = new OffscreenPass
             {
@@ -206,6 +209,8 @@ namespace Impostors
             bool mayPrime = MayPrime(renderer, renderingData.cameraData);
             bool offscreen = UsesOffscreenShading(renderingData.cameraData);
             ImpostorWorldRenderer.SetOffscreenShading(offscreen);
+            // The depth pass turns it on while recording, once it knows this camera gets owner IDs.
+            ImpostorWorldRenderer.SetOwnedForwardShading(false);
             bool ownDepth = UsesOwnedDepth(renderingData.cameraData);
             if (!offscreen && !ownDepth && !mayPrime)
             {
@@ -230,6 +235,11 @@ namespace Impostors
             {
                 _depthPass.Setup(_handoffPass, _composite, OcclusionCulling ? _occlusionShader : null, OwnerIds);
                 renderer.EnqueuePass(_depthPass);
+                if (OwnerIds)
+                {
+                    _ownedForwardPass.Setup(_depthPass);
+                    renderer.EnqueuePass(_ownedForwardPass);
+                }
             }
 
             if (offscreen)
@@ -320,6 +330,7 @@ namespace Impostors
         protected override void Dispose(bool disposing)
         {
             ImpostorWorldRenderer.SetOffscreenShading(false);
+            ImpostorWorldRenderer.SetOwnedForwardShading(false);
             ImpostorWorldRenderer.SetPrimedStencilBit(0);
             ImpostorWorldRenderer.SetUrpPrepassDraws(true);
             ImpostorWorldRenderer.SetFarThinning(false);

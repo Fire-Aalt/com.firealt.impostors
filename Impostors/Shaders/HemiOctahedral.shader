@@ -74,6 +74,16 @@ Shader "Impostors/Hemi Octahedral" {
  #include_with_pragmas "ImpostorForwardPass.hlsl"
  ENDHLSL
  }
+ // Drawn by the renderer feature after URP's opaque pass while owner IDs are active. Without per-pixel depth or a written
+ // depth, Less Equal against the final depth lets the hardware reject proxies behind the visible surface before shading.
+ Pass {
+ AlphaToMask Off ZTest LEqual ZWrite Off
+ Name "ForwardOwned" Tags{"LightMode"="ImpostorForwardOwned"}
+ HLSLPROGRAM
+ #define IMPOSTOR_OWNED_FORWARD
+ #include_with_pragmas "ImpostorForwardPass.hlsl"
+ ENDHLSL
+ }
  Pass {
  AlphaToMask Off
  Name "ForwardOffscreen" Tags{"LightMode"="ImpostorForwardOffscreen"}

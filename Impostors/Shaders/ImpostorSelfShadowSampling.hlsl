@@ -17,7 +17,8 @@ float SampleImpostorSelfShadow(TEXTURE3D_PARAM(volume, volumeSampler), float3 po
         float frame = frames[i];
         float3 brick = float3(fmod(frame, 4), fmod(floor(frame / 4), 4), floor(frame / 16));
         float3 uvw = (brick * brickSize + padding + 0.5 + position * (interior - 1)) / atlasSize;
-        visibility += SAMPLE_TEXTURE3D_LOD(volume, volumeSampler, uvw, 0).r * weights[i];
+        // Frames without weight are skipped; weights belong to the instance, so the branch is coherent.
+        [branch] if (weights[i] > 0) visibility += SAMPLE_TEXTURE3D_LOD(volume, volumeSampler, uvw, 0).r * weights[i];
     }
     return saturate(visibility);
 }

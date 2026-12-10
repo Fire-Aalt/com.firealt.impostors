@@ -9,11 +9,15 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **Impostors Renderer Feature › Owner Ids**, on by default. The impostor depth pass also writes which tree won each
-  pixel (a visibility buffer, after Burns and Hunt 2013), and primed impostors in URP's opaque pass skip every 2×2 quad
-  that other trees won before reconstructing it. Before, every tree whose strip covered a pixel reconstructed it fully
-  and only then failed the depth match. Pit benchmark opaque pass at base clocks: 16.9 -> 13.4 ms at the bottom and
-  19.0 -> 16.8 ms at 800 m; the depth pass and the image are unchanged. Needs Occluded Depth Rejection, Render Scale 1,
-  a single-sample depth buffer and Impostor Normals Mode Disabled.
+  pixel (a visibility buffer, after Burns and Hunt 2013), and primed impostors then shade in the feature's own pass
+  after URP's opaque pass. That pass tests Less Equal against the final depth and exports no depth, so the hardware
+  rejects every proxy behind the visible surface before shading; the owner IDs keep only the pixels each tree won.
+  Under URP's primed Equal test every proxy fragment ran the shader, and every tree whose strip covered a pixel
+  reconstructed it fully before failing the depth match. Pit benchmark at base clocks, impostor shading: 16.9 -> 8.6 ms
+  at the bottom and 19.0 -> 11.0 ms at 800 m; the depth pass is unchanged. Where two trees' surfaces tie within the
+  depth tolerance (about 0.1% of pixels), the pixel now always shows the depth pass's winner. Needs Occluded Depth
+  Rejection, Render Scale 1, a single-sample depth buffer and Impostor Normals Mode Disabled; crossfading impostors
+  stay in URP's opaque pass.
 - **Impostors Renderer Feature › Impostor Normals Mode**, *Disabled* by default. Disabled impostors write depth only:
   effects that need normals, such as SSAO, are not visible at the distances impostors are usually used at. *Auto*
   draws impostor normals whenever URP's prepass writes the normals texture. Where URP's own prepass draws impostors,
@@ -50,6 +54,10 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Impostor forward shading reads the main light's shadow once for both subsurface transmission and URP's lighting,
+  skips self-shadow frames without weight, issues instance-state loads before the early tests and queries the atlas
+  size once per pixel. Pit opaque pass with owner IDs in URP's pass: 13.4 -> 12.7 ms at the bottom, 16.8 -> 15.0 ms at
+  800 m; image identical.
 - Camera views order their chunks nearest first with parallel distance keys and a radix sort instead of a
   single-threaded comparison sort. The order is the same, which the depth pass needs: Unity does not sort opaque draws
   by distance, and unsorted chunks cost 0.3-1.1 ms of GPU time. With 11,653 chunks for 1M trees, the sort fell from

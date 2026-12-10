@@ -81,7 +81,10 @@ float3 ImpostorObjectToWorldNormal(float3 normalOS){return normalize(mul((float3
 float3 DecodeNormal(float2 uv){float2 p=uv*2-1;float3 n=float3(p,1-abs(p.x)-abs(p.y));float t=saturate(-n.z);n.xy+=float2(n.x>=0?-t:t,n.y>=0?-t:t);return normalize(n);}
 #if !defined(IMPOSTOR_DEBUG_CAPTURE) && !defined(IMPOSTOR_SHADOW) && !defined(IMPOSTOR_DEPTH_ONLY) && !defined(IMPOSTOR_NORMALS)
 #define IMPOSTOR_FORWARD_SELF_SHADOW
+// The owned forward pass serves single-sample targets only, and an exported coverage mask could cost it early depth tests.
+#if !defined(IMPOSTOR_OWNED_FORWARD)
 #define IMPOSTOR_COVERAGE_MASK
+#endif
 #include "ImpostorSelfShadowProjection.hlsl"
 #endif
 // Picking and selection render into tiny targets, where a size-based detail level would be meaningless.
@@ -144,7 +147,7 @@ void SelectViewFrames(float3 direction,out float3 frames,out float3 weights){Imp
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 // Set while the camera depth texture already holds this frame's impostor depth.
 float _ImpostorSceneDepthTest;
-#if !defined(IMPOSTOR_OFFSCREEN_SHADE)
+#if !defined(IMPOSTOR_OFFSCREEN_SHADE) && !defined(IMPOSTOR_OWNED_FORWARD)
 #define IMPOSTOR_PRIMED_FORWARD
 // Set while URP primes depth: its opaque pass then tests Equal against the prepass and writes no depth.
 float _ImpostorDepthPrimed;
@@ -230,18 +233,23 @@ TEXTURE2D_X_FLOAT(_ImpostorOpaqueDepth);
 // the hardware depth test, so each pixel ends up holding the key of the tree that won it. Primed forward impostors in
 // URP's opaque pass compare keys before reconstructing: the proxy's rasterized depth lies in front of the surface, so
 // without them every tree whose card covers a pixel reconstructed it fully, only to fail the depth match afterwards.
-#if defined(_IMPOSTOR_OWNER_ID) && ((defined(IMPOSTOR_PREPASS_TEST) && defined(IMPOSTOR_DEPTH_ONLY)) || defined(IMPOSTOR_PRIMED_FORWARD))
+#if defined(_IMPOSTOR_OWNER_ID) && ((defined(IMPOSTOR_PREPASS_TEST) && defined(IMPOSTOR_DEPTH_ONLY)) || defined(IMPOSTOR_PRIMED_FORWARD)) || defined(IMPOSTOR_OWNED_FORWARD)
 #define IMPOSTOR_OWNER_ID
-// Hashed from the instance's world position, so every pass, LOD level and crossfade copy of a tree agrees. Never zero,
-// the cleared value that marks pixels no impostor won.
+// Never zero, the cleared value that marks pixels no impostor won.
 uint ImpostorOwnerKey(){
+ #if defined(IMPOSTOR_USE_STATE)
+ // The instance's state slot, which both passes read their view from. Hashing the world position instead loaded the
+ // instance matrix at every pixel, a dependent load that showed up as 7% of the opaque pass's samples.
+ return (uint)_ImpostorStateOffset+GetDOTSInstanceIndex()+1u;
+ #endif
+ // Hashed from the instance's world position, so every pass agrees.
  float4x4 m=GetObjectToWorldMatrix();
  uint key=asuint(m[0][3])*747796405u^asuint(m[1][3])*2891336453u^asuint(m[2][3])*3266489917u;
  key^=key>>16;key*=2246822519u;key^=key>>13;
  return key|1u;
 }
 #endif
-#if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PRIMED_FORWARD)
+#if defined(IMPOSTOR_OWNER_ID) && (defined(IMPOSTOR_PRIMED_FORWARD) || defined(IMPOSTOR_OWNED_FORWARD))
 Texture2D<uint> _ImpostorOwnerId;
 bool ImpostorOwnsPixel(float4 positionCS){return _ImpostorOwnerId.Load(int3(positionCS.xy,0))==ImpostorOwnerKey();}
 // Whole quads only, like ImpostorQuadHidden, which keeps the derivatives of surviving lanes valid.
@@ -309,9 +317,11 @@ void LoadInstanceViewer(out float3 originOS,out float3 directionOS){
  bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
  originOS=parallel?0:asfloat(s0.xyz);directionOS=parallel?asfloat(s0.xyz):0;
 }
-ImpostorInstanceView LoadInstanceView(){
+void LoadInstanceState(out uint4 s0,out uint4 s1){
  uint index=ImpostorStateIndex();
- uint4 s0=IMPOSTOR_STATE_BUFFER[index],s1=IMPOSTOR_STATE_BUFFER[index+1];
+ s0=IMPOSTOR_STATE_BUFFER[index];s1=IMPOSTOR_STATE_BUFFER[index+1];
+}
+ImpostorInstanceView LoadInstanceView(uint4 s0,uint4 s1){
  bool parallel=(s0.w&IMPOSTOR_STATE_PARALLEL)!=0;
  ImpostorInstanceView iv=(ImpostorInstanceView)0;
  iv.originOS=parallel?0:asfloat(s0.xyz);iv.directionOS=parallel?asfloat(s0.xyz):0;
@@ -336,7 +346,8 @@ ImpostorInstanceView LoadInstanceView(){
 #endif
 ImpostorInstanceView ImpostorGetView(Varyings v){
  #if defined(IMPOSTOR_USE_STATE)
- return LoadInstanceView();
+ uint4 s0,s1;LoadInstanceState(s0,s1);
+ return LoadInstanceView(s0,s1);
  #else
  ImpostorInstanceView iv=(ImpostorInstanceView)0;
  iv.originOS=v.originOS;iv.directionOS=v.directionOS;iv.frames=v.frames;iv.weights=v.weights;
@@ -530,8 +541,10 @@ struct ImpostorView{float frame,weight;float2 uv,uvDx,uvDy,corrected;float3 righ
 // many texels. A smaller tree then point-samples its silhouette instead of averaging it away, which keeps the forest's
 // coverage right on average. Shading attributes keep the full mip chain.
 #define IMPOSTOR_COVERAGE_TEXELS 16
+// Width of the base array, queried once per fragment: the compiler kept one size query per view.
+static float ImpostorBaseWidth;
 float ImpostorCoverageGradientScale(float2 uvDx,float2 uvDy){
- uint width,height,elements;_BaseArray.GetDimensions(width,height,elements);
+ float width=ImpostorBaseWidth;
  float footprint=max(length(uvDx),length(uvDy))*width;
  return min(1,width/(IMPOSTOR_COVERAGE_TEXELS*max(footprint,1e-6)));
 }
@@ -624,6 +637,7 @@ Hit Reconstruct(float3 positionOS,ImpostorInstanceView iv){
  float2 proxyInterval=ImpostorViewRay(positionOS,iv,origin,ray);
  positionOS=origin+ray*max(proxyInterval.x,0);
  Hit h=(Hit)0;float weight=0;float distance=0;float nearestHit=1e20;
+ {uint width,height,elements;_BaseArray.GetDimensions(width,height,elements);ImpostorBaseWidth=width;}
  ImpostorView view0=(ImpostorView)0,view1=(ImpostorView)0,view2=(ImpostorView)0;
  // A view without weight is skipped whole. Weights belong to the instance, so every lane of a pixel quad takes the same
  // branch and the derivatives inside PrepareView stay defined. In the pit this saved about 5% of the GPU frame.
@@ -741,7 +755,15 @@ uint ImpostorSampleMask(float coverage,float2 pixel){
 #else
 #define IMPOSTOR_COLOR_OUTPUT out float4 color:SV_Target
 #endif
-void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT,out float depth:IMPOSTOR_DEPTH IMPOSTOR_COVERAGE_OUTPUT){
+#if defined(IMPOSTOR_OWNED_FORWARD)
+#define IMPOSTOR_DEPTH_OUTPUT
+#else
+#define IMPOSTOR_DEPTH_OUTPUT ,out float depth:IMPOSTOR_DEPTH
+#endif
+void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT IMPOSTOR_DEPTH_OUTPUT IMPOSTOR_COVERAGE_OUTPUT){
+ #if defined(IMPOSTOR_OWNED_FORWARD)
+ float depth;
+ #endif
  #if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PREPASS_TEST)
  float4 color;owner=0;
  #endif
@@ -749,32 +771,48 @@ void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT,out float depth:IMPOSTOR_DEPTH IMPOST
  coverageMask=~0u;
  #endif
  ImpostorSetupFragmentInstance(v);UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
+ #if defined(IMPOSTOR_USE_STATE)
+ // Issued before the early tests, so the state's latency overlaps theirs instead of following it.
+ uint4 state0,state1;LoadInstanceState(state0,state1);
+ #endif
  #if defined(IMPOSTOR_URP_PREPASS)
  [branch]if(_ImpostorOwnsPrepass>.5){color=0;depth=v.positionCS.z;discard;return;}
  #endif
- #if defined(IMPOSTOR_FORWARD_SELF_SHADOW)
+ #if defined(IMPOSTOR_OWNED_FORWARD)
+ bool ownsPixel=ImpostorOwnsPixel(v.positionCS);
+ if(ImpostorQuadOwnedByOthers(ownsPixel)){color=0;discard;return;}
+ #elif defined(IMPOSTOR_FORWARD_SELF_SHADOW)
  float sceneDepth=0;
  #if defined(IMPOSTOR_PRIMED_FORWARD)
  bool primed=_ImpostorDepthPrimed>.5;
  #else
  bool primed=false;
  #endif
- [branch]if(_ImpostorSceneDepthTest>.5||primed){
-  sceneDepth=ImpostorSceneDepth(v.positionCS);
-  if(ImpostorQuadHidden(sceneDepth,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
- }
  #if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PRIMED_FORWARD)
  bool ownsPixel=true;
- [branch]if(primed){
-  ownsPixel=ImpostorOwnsPixel(v.positionCS);
-  if(ImpostorQuadOwnedByOthers(ownsPixel)){color=0;depth=v.positionCS.z;discard;return;}
- }
  #endif
+ [branch]if(_ImpostorSceneDepthTest>.5||primed){
+  sceneDepth=ImpostorSceneDepth(v.positionCS);
+  #if defined(IMPOSTOR_OWNER_ID) && defined(IMPOSTOR_PRIMED_FORWARD)
+  // A quad that no lane owns includes every quad behind the scene depth, so the owner test replaces the depth test. Its
+  // fetch then overlaps the scene depth fetch instead of waiting behind it.
+  [branch]if(primed){
+   ownsPixel=ImpostorOwnsPixel(v.positionCS);
+   if(ImpostorQuadOwnedByOthers(ownsPixel)){color=0;depth=v.positionCS.z;discard;return;}
+  }
+  else
+  #endif
+  if(ImpostorQuadHidden(sceneDepth,v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
+ }
  #endif
  #if defined(IMPOSTOR_PREPASS_TEST)
  [branch]if(ImpostorQuadHidden(IMPOSTOR_PREPASS_DEPTH(v.positionCS.xy),v.positionCS)){color=0;depth=v.positionCS.z;discard;return;}
  #endif
+ #if defined(IMPOSTOR_USE_STATE)
+ ImpostorInstanceView iv=LoadInstanceView(state0,state1);
+ #else
  ImpostorInstanceView iv=ImpostorGetView(v);
+ #endif
  Hit h=Reconstruct(v.positionOS,iv);
  #if defined(LOD_FADE_CROSSFADE)
  LODFadeCrossFade(v.positionCS);
@@ -836,6 +874,10 @@ void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT,out float depth:IMPOSTOR_DEPTH IMPOST
  color=float4(0,0,0,outputCoverage);return;
  #else
 
+ #if defined(IMPOSTOR_OWNED_FORWARD)
+ // Owning the pixel means this reconstruction won it in the depth pass, so it is the visible surface.
+ if(!ownsPixel){color=0;discard;return;}
+ #else
  #if defined(IMPOSTOR_PRIMED_FORWARD)
  [branch]if(primed){
   #if defined(IMPOSTOR_OWNER_ID)
@@ -848,6 +890,7 @@ void Frag(Varyings v,IMPOSTOR_COLOR_OUTPUT,out float depth:IMPOSTOR_DEPTH IMPOST
  else
  #endif
  [branch]if(_ImpostorSceneDepthTest>.5&&ImpostorBehindScene(depth,sceneDepth)){color=0;discard;return;}
+ #endif
  InputData data=(InputData)0;
  data.positionWS=ws;data.positionCS=cs;data.normalWS=normal;
  data.viewDirectionWS=GetWorldSpaceNormalizeViewDir(ws);

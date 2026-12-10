@@ -17,9 +17,29 @@ float ImpostorSelfShadowWeight(float3 positionWS, bool receiveShadows)
     return MainLightShadowsAvailable() && receiveShadows ? GetMainLightShadowFade(positionWS) : 1;
 }
 
+// Subsurface transmission and UniversalFragmentPBR each call GetMainLight for the same point, so the second call reuses
+// the first one's shadow: cascade selection and the shadow map read ran twice per pixel.
+static bool ImpostorHasMainLightShadow = false;
+static half ImpostorMainLightShadowValue = 1;
+
+half ImpostorEvaluateMainLightShadow(float4 shadowCoord, float3 positionWS, half4 shadowMask,
+    half4 occlusionProbeChannels, bool receiveShadows, bool isSurfaceTypeTransparent);
+
 // Matches URP 17.7's MainLightShadow, which RealtimeLights.hlsl calls from GetMainLight.
 half ImpostorMainLightShadow(float4 shadowCoord, float3 positionWS, half4 shadowMask, half4 occlusionProbeChannels,
     bool receiveShadows, bool isSurfaceTypeTransparent)
+{
+    if (!ImpostorHasMainLightShadow)
+    {
+        ImpostorMainLightShadowValue = ImpostorEvaluateMainLightShadow(shadowCoord, positionWS, shadowMask,
+            occlusionProbeChannels, receiveShadows, isSurfaceTypeTransparent);
+        ImpostorHasMainLightShadow = true;
+    }
+    return ImpostorMainLightShadowValue;
+}
+
+half ImpostorEvaluateMainLightShadow(float4 shadowCoord, float3 positionWS, half4 shadowMask,
+    half4 occlusionProbeChannels, bool receiveShadows, bool isSurfaceTypeTransparent)
 {
 #if defined(_IMPOSTOR_SELF_SHADOW_VOLUME)
     // Without the impostor in the shadow map, other casters still shadow it and the volume adds its own shadowing.

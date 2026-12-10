@@ -233,6 +233,9 @@ namespace Impostors
             private ComputeShader _occlusion;
             private bool _ownerIds;
 
+            /// <summary>Whether this camera's primed impostors shade in <see cref="OwnedForwardPass"/>.</summary>
+            public bool OwnedForward { get; private set; }
+
             public void Setup(PrepassHandoffPass handoff, Material copy, ComputeShader occlusion, bool ownerIds)
             {
                 _handoff = handoff;
@@ -243,6 +246,7 @@ namespace Impostors
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
+                OwnedForward = false;
                 if (_handoff.Owned == PrepassOwnership.None)
                 {
                     return;
@@ -286,6 +290,10 @@ namespace Impostors
                     ownerDescriptor.filterMode = FilterMode.Point;
                     owners = graph.CreateTexture(ownerDescriptor);
                 }
+
+                // Read when URP builds its renderer lists, after this camera's passes are recorded.
+                OwnedForward = owners.IsValid();
+                ImpostorWorldRenderer.SetOwnedForwardShading(OwnedForward);
 
                 TextureHandle opaqueDepth = TextureHandle.nullHandle;
                 if (!primed || image)

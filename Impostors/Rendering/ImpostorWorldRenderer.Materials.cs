@@ -8,6 +8,7 @@ namespace Impostors
     public sealed unsafe partial class ImpostorWorldRenderer
     {
         private static bool _offscreenShading;
+        private static bool _ownedForwardShading;
         private static int _primedStencilBit;
 
         private readonly List<MaterialBinding> _materialBindings = new();
@@ -51,6 +52,18 @@ namespace Impostors
             }
 
             _offscreenShading = enabled;
+            ApplyForwardPassStates();
+        }
+
+        /// <summary>Moves impostor forward shading out of URP's opaque pass and into the renderer feature's owned pass.</summary>
+        internal static void SetOwnedForwardShading(bool enabled)
+        {
+            if (_ownedForwardShading == enabled)
+            {
+                return;
+            }
+
+            _ownedForwardShading = enabled;
             ApplyForwardPassStates();
         }
 
@@ -184,7 +197,9 @@ namespace Impostors
             // is always native, so fading impostors never move into the renderer feature's smaller buffer.
             public void ApplyForwardPassState()
             {
-                Target.SetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE, NativeFade || !_offscreenShading);
+                Target.SetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE,
+                    NativeFade || !_offscreenShading && !_ownedForwardShading);
+                Target.SetShaderPassEnabled(ImpostorShaderPasses.OWNED_FORWARD_LIGHT_MODE, !NativeFade && _ownedForwardShading);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE, !NativeFade);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_ONLY_LIGHT_MODE, _urpPrepassDraws);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_NORMALS_LIGHT_MODE, _urpPrepassDraws);
