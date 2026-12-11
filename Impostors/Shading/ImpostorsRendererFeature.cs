@@ -4,70 +4,32 @@ using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
+using UnityEngine.Serialization;
 
 namespace Impostors
 {
     /// <summary>
-    /// Supplies impostor lighting state and optionally shades impostors into a smaller buffer,
-    /// which is composited with a depth test so mesh LODs stay at native resolution.
-    /// Impostors inside a LOD fade band stay native so their dither complements the mesh LOD's.
+    /// Draws impostors for Game and Scene View cameras: depth and the tree that owns each pixel after URP's prepass, then
+    /// shading of only the pixels each tree owns.
+    /// Impostors inside a LOD fade band stay in URP's opaque pass so their dither complements the mesh LOD's.
     /// </summary>
     [NoAutoStaticsCleanup]
     public sealed partial class ImpostorsRendererFeature : ScriptableRendererFeature
     {
-        private const float NATIVE_SCALE = .999f;
-        private const string COMPOSITE_SHADER_NAME = "Hidden/Impostors/OffscreenComposite";
+        private const string DEPTH_SHADER_NAME = "Hidden/Impostors/Depth";
         private static readonly int ShadowStrength = Shader.PropertyToID("_ImpostorMainLightShadowStrength");
 
         private const int MAXIMUM_TRACKED_CAMERAS = 32;
-        private static readonly Dictionary<Camera, bool> PrepassOwners = new();
+        private static readonly Dictionary<Camera, bool> OwnedCameras = new();
         private static Camera _cullingCamera;
         private static RenderPipelineAsset _cullingPipeline;
         private static Vector3 _cullingOrigin;
         private static float _cullingDistance;
 
-        [Tooltip("Resolution of the impostor shading buffer relative to the camera. 1 renders impostors natively in "
-            + "URP's opaque pass. Impostors crossfading with a mesh LOD are always native. While URP primes depth, the buffer "
-            + "is composited through a stencil mask over native impostor depth, which needs a depth attachment with stencil.")]
-        [Range(.1f, 1)]
-        public float RenderScale = 1;
-
-        [Tooltip("Bit of URP's user stencil bits (0-3) that marks visible impostors for the offscreen composite while URP "
-            + "primes depth. Only written when Render Scale is below 1.")]
-        [Range(0, 3)]
-        public int PrimedStencilBit = 3;
-
-        [Tooltip("Contrast-adaptive sharpening applied while upscaling the impostor buffer. Has no effect at Render Scale 1.")]
-        [Range(0, 1)]
-        public float Sharpness = .5f;
-
-        [Tooltip("Antialiases the impostor buffer with 4x MSAA and alpha-to-coverage. Removes stair-stepping on "
-            + "silhouettes at a small GPU cost.")]
-        [UnityEngine.Serialization.FormerlySerializedAs("Msaa")]
-        [SerializeField, HideInInspector]
-        private bool _legacyMsaa = true;
-
-        [Tooltip("Antialiases the impostor buffer with MSAA and alpha-to-coverage. Removes stair-stepping on silhouettes. "
-            + "Falls back to the highest count the device supports.")]
-        public ImpostorBufferMsaa BufferMsaa = ImpostorBufferMsaa.X4;
-
-        [SerializeField, HideInInspector]
-        private bool _bufferMsaaMigrated;
-
-        [Tooltip("Draws impostor depth after URP's prepass instead of inside it, skipping pixels hidden behind opaque "
-            + "geometry. Impostors write per-pixel depth, so without this hidden impostors are fully shaded wherever the "
-            + "graphics API loses conservative depth (e.g. Vulkan).")]
-        public bool OccludedDepthRejection = true;
-
         [Tooltip("Disabled: impostors write depth only. None of the post-processing effects that need normals, such as "
             + "SSAO, are visible at the distances impostors are usually used at. Auto: impostors draw normals whenever "
             + "something requests them, such as SSAO.")]
         public ImpostorNormalsMode ImpostorNormalsMode = ImpostorNormalsMode.Disabled;
-
-        [Tooltip("Prototype. The depth pass also writes the tree that won each pixel to a 32-bit target, and primed impostors "
-            + "in URP's opaque pass skip the pixels other trees won before reconstructing them. Needs Occluded Depth "
-            + "Rejection, Render Scale 1, a single-sample depth buffer and Impostor Normals Mode Disabled.")]
-        public bool OwnerIds = true;
 
         [Tooltip("Edge length in meters of the square X/Z cells that group impostor instances into chunks. Chunks are "
             + "culled and depth sorted as a whole, so smaller cells cull and order more tightly at the cost of more chunks "
@@ -83,15 +45,13 @@ namespace Impostors
             + "camera pass for hidden trees, but a tree revealed by fast camera motion can appear one to three frames late.")]
         public bool OcclusionCulling;
 
-
         [SerializeField]
         [HideInInspector]
-        private Shader _compositeShader;
+        [FormerlySerializedAs("_compositeShader")]
+        private Shader _depthShader;
 
         private GlobalKeyword _noAdditionalLights;
-        private Material _composite;
-        private OffscreenPass _offscreenPass;
-        private SilhouettePass _silhouettePass;
+        private Material _depthMaterial;
         private PrepassHandoffPass _handoffPass;
         private DepthPass _depthPass;
         private OwnedForwardPass _ownedForwardPass;
@@ -99,25 +59,23 @@ namespace Impostors
         private ComputeShader _occlusionShader;
         private InstanceStatePass _instanceStatePass;
         private bool _featureOrderChecked;
+        // Whether the camera now rendering culled its impostors for the owned passes instead of URP's.
+        private bool _culledOwned;
 
         public override void Create()
         {
             ApplyGlobalSettings();
             _featureOrderChecked = false;
             _occlusionShader = Resources.Load<ComputeShader>("ImpostorOcclusion");
-            if (!_bufferMsaaMigrated)
-            {
-                // Assets saved with the former on/off toggle keep its meaning.
-                _bufferMsaaMigrated = true;
-                BufferMsaa = _legacyMsaa ? ImpostorBufferMsaa.X4 : ImpostorBufferMsaa.Off;
-            }
+            RenderPipelineManager.beginCameraRendering -= ResetMaterialPasses;
+            RenderPipelineManager.beginCameraRendering += ResetMaterialPasses;
 
             // Before the main light's shadow caster, which reads the light state.
             _instanceStatePass = new InstanceStatePass { renderPassEvent = RenderPassEvent.BeforeRenderingShadows };
             _noAdditionalLights = GlobalKeyword.Create(ImpostorShaderKeywords.NO_ADDITIONAL_LIGHTS);
-            if (!_compositeShader)
+            if (!_depthShader)
             {
-                _compositeShader = Shader.Find(COMPOSITE_SHADER_NAME);
+                _depthShader = Shader.Find(DEPTH_SHADER_NAME);
             }
 
             _handoffPass = new PrepassHandoffPass { renderPassEvent = RenderPassEvent.BeforeRenderingPrePasses };
@@ -125,16 +83,16 @@ namespace Impostors
             // Enqueued before the reset pass, which ends the owner IDs' window at the same event.
             _ownedForwardPass = new OwnedForwardPass { renderPassEvent = RenderPassEvent.AfterRenderingOpaques };
             _resetPass = new SceneDepthResetPass { renderPassEvent = RenderPassEvent.AfterRenderingOpaques };
-            _offscreenPass = new OffscreenPass
-            {
-                renderPassEvent = RenderPassEvent.AfterRenderingOpaques,
-                requiresIntermediateTexture = true,
-            };
-            _silhouettePass = new SilhouettePass
-            {
-                renderPassEvent = RenderPassEvent.AfterRenderingSkybox,
-                requiresIntermediateTexture = true,
-            };
+        }
+
+        /// <summary>
+        /// Starts every camera with impostors in URP's own passes. Cameras of renderers without this feature, or with it
+        /// inactive, stay there instead of inheriting the passes of the camera rendered before them.
+        /// </summary>
+        private static void ResetMaterialPasses(ScriptableRenderContext context, Camera camera)
+        {
+            ImpostorWorldRenderer.SetOwnedForwardShading(false);
+            ImpostorWorldRenderer.SetUrpPrepassDraws(true);
         }
 
         public override void OnCameraPreCull(ScriptableRenderer renderer, in CameraData cameraData)
@@ -144,26 +102,26 @@ namespace Impostors
             _cullingOrigin = cameraData.worldSpaceCameraPos;
             _cullingDistance = cameraData.maxShadowDistance;
             // BRG draws are filtered by material pass when the camera culls, before its passes are added. Ownership is
-            // only known once they are recorded, so this uses the camera's previous frame and stays in URP's prepass
-            // until a frame proved the feature draws impostor depth for it.
-            bool owned = UsesOwnedDepth(cameraData) && PrepassOwners.TryGetValue(cameraData.camera, out bool previous)
-                && previous;
-            ImpostorWorldRenderer.SetUrpPrepassDraws(!owned);
+            // only known once they are recorded, so this uses the camera's previous frame and stays in URP's own passes
+            // until a frame proved the feature writes owner IDs for it.
+            _culledOwned = UsesOwnerIds(cameraData) && OwnedCameras.TryGetValue(cameraData.camera, out bool previous) && previous;
+            ImpostorWorldRenderer.SetUrpPrepassDraws(!_culledOwned);
+            ImpostorWorldRenderer.SetOwnedForwardShading(_culledOwned);
             ImpostorWorldRenderer.SetFarThinning(FarThinning && cameraData.cameraType == CameraType.Game);
         }
 
-        /// <summary>Records whether this feature drew impostor depth for a camera, for the camera's next culling.</summary>
-        private static void RecordPrepassOwner(Camera camera, bool owned)
+        /// <summary>Records whether this feature wrote owner IDs for a camera, for the camera's next culling.</summary>
+        private static void RecordOwner(Camera camera, bool owned)
         {
             if (!camera)
             {
                 return;
             }
 
-            if (PrepassOwners.Count > MAXIMUM_TRACKED_CAMERAS)
+            if (OwnedCameras.Count > MAXIMUM_TRACKED_CAMERAS)
             {
                 var destroyed = new List<Camera>();
-                foreach (Camera key in PrepassOwners.Keys)
+                foreach (Camera key in OwnedCameras.Keys)
                 {
                     if (!key)
                     {
@@ -173,11 +131,11 @@ namespace Impostors
 
                 foreach (Camera key in destroyed)
                 {
-                    PrepassOwners.Remove(key);
+                    OwnedCameras.Remove(key);
                 }
             }
 
-            PrepassOwners[camera] = owned;
+            OwnedCameras[camera] = owned;
         }
 
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
@@ -207,14 +165,9 @@ namespace Impostors
             }
 
             bool mayPrime = MayPrime(renderer, renderingData.cameraData);
-            bool offscreen = UsesOffscreenShading(renderingData.cameraData);
-            ImpostorWorldRenderer.SetOffscreenShading(offscreen);
-            // The depth pass turns it on while recording, once it knows this camera gets owner IDs.
-            ImpostorWorldRenderer.SetOwnedForwardShading(false);
-            bool ownDepth = UsesOwnedDepth(renderingData.cameraData);
-            if (!offscreen && !ownDepth && !mayPrime)
+            bool ownerIds = UsesOwnerIds(renderingData.cameraData);
+            if (!ownerIds && !mayPrime)
             {
-                ImpostorWorldRenderer.SetPrimedStencilBit(0);
                 if (instanceState)
                 {
                     renderer.EnqueuePass(_resetPass);
@@ -223,40 +176,28 @@ namespace Impostors
                 return;
             }
 
-            if (!_composite && (offscreen || ownDepth))
-            {
-                _composite = CoreUtils.CreateEngineMaterial(_compositeShader);
-            }
-
-            int stencilBit = 1 << Mathf.Clamp(PrimedStencilBit, 0, 3);
-            _handoffPass.Setup(ownDepth, mayPrime, offscreen, stencilBit, FarThinning, ImpostorNormalsMode == ImpostorNormalsMode.Auto);
+            _handoffPass.Setup(ownerIds, _culledOwned, FarThinning, ImpostorNormalsMode == ImpostorNormalsMode.Auto);
             renderer.EnqueuePass(_handoffPass);
-            if (ownDepth)
-            {
-                _depthPass.Setup(_handoffPass, _composite, OcclusionCulling ? _occlusionShader : null, OwnerIds);
-                renderer.EnqueuePass(_depthPass);
-                if (OwnerIds)
-                {
-                    _ownedForwardPass.Setup(_depthPass);
-                    renderer.EnqueuePass(_ownedForwardPass);
-                }
-            }
-
-            if (offscreen)
+            if (ownerIds)
             {
                 WarnIfAfterAmbientOcclusion();
-                _offscreenPass.Setup(_handoffPass, RenderScale, Sharpness, (int)BufferMsaa, _composite, stencilBit);
-                renderer.EnqueuePass(_offscreenPass);
-                _silhouettePass.Setup(_composite);
-                renderer.EnqueuePass(_silhouettePass);
+                if (!_depthMaterial)
+                {
+                    _depthMaterial = CoreUtils.CreateEngineMaterial(_depthShader);
+                }
+
+                _depthPass.Setup(_handoffPass, _depthMaterial, OcclusionCulling ? _occlusionShader : null);
+                renderer.EnqueuePass(_depthPass);
+                _ownedForwardPass.Setup(_handoffPass, _depthPass, _depthMaterial);
+                renderer.EnqueuePass(_ownedForwardPass);
             }
 
             renderer.EnqueuePass(_resetPass);
         }
 
         /// <summary>
-        /// After Opaque ambient occlusion darkens the camera color at the same event the offscreen buffer is composited,
-        /// and URP orders passes of one event by feature order. Composited after it, impostors miss the occlusion that
+        /// After Opaque ambient occlusion darkens the camera color at the same event impostors are drawn,
+        /// and URP orders passes of one event by feature order. Drawn after it, impostors miss the occlusion that
         /// their crossfading mesh LODs and native impostors receive, so trees brighten as they finish crossfading.
         /// </summary>
         private void WarnIfAfterAmbientOcclusion()
@@ -276,8 +217,8 @@ namespace Impostors
                 if (ambientOcclusion >= 0 && ambientOcclusion < own)
                 {
                     Debug.LogWarning($"Impostors: move \"{name}\" above \"{data.rendererFeatures[ambientOcclusion].name}\" "
-                        + $"in \"{data.name}\". With After Opaque ambient occlusion and Render Scale below 1, impostors "
-                        + "composited after it are not occluded and brighten when trees finish crossfading.", data);
+                        + $"in \"{data.name}\". With After Opaque ambient occlusion, impostors "
+                        + "drawn after it are not occluded and brighten when trees finish crossfading.", data);
                 }
             }
         }
@@ -329,14 +270,12 @@ namespace Impostors
 
         protected override void Dispose(bool disposing)
         {
-            ImpostorWorldRenderer.SetOffscreenShading(false);
             ImpostorWorldRenderer.SetOwnedForwardShading(false);
-            ImpostorWorldRenderer.SetPrimedStencilBit(0);
             ImpostorWorldRenderer.SetUrpPrepassDraws(true);
             ImpostorWorldRenderer.SetFarThinning(false);
-            PrepassOwners.Clear();
+            OwnedCameras.Clear();
             ImpostorWorldRenderer.ReleaseInstanceState();
-            CoreUtils.Destroy(_composite);
+            CoreUtils.Destroy(_depthMaterial);
         }
 
         // URP applies Rendering Debugger overrides (overdraw, material and lighting views) only in its own passes,
@@ -366,17 +305,10 @@ namespace Impostors
             return false;
         }
 
-        private bool UsesOwnedDepth(in CameraData cameraData)
+        private bool UsesOwnerIds(in CameraData cameraData)
         {
             CameraType type = cameraData.cameraType;
-            return OccludedDepthRejection && _compositeShader && type is CameraType.Game or CameraType.SceneView
-                && !IsDebugViewActive(cameraData.camera);
-        }
-
-        private bool UsesOffscreenShading(in CameraData cameraData)
-        {
-            CameraType type = cameraData.cameraType;
-            return RenderScale < NATIVE_SCALE && _compositeShader && type is CameraType.Game or CameraType.SceneView
+            return _depthShader && type is CameraType.Game or CameraType.SceneView
                 && !IsDebugViewActive(cameraData.camera);
         }
     }

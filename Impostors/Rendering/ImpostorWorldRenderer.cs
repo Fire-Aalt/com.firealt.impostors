@@ -99,6 +99,7 @@ namespace Impostors
             _brg.SetEnabledViewTypes(new[] { BatchCullingViewType.Camera, BatchCullingViewType.Light });
 #endif
             LiveRenderers.Add(this);
+            ImpostorProfilerCounters.Hook();
         }
 
 #if UNITY_EDITOR
@@ -199,7 +200,7 @@ namespace Impostors
             }
         }
 
-        private ViewState AcquireViewState(bool camera)
+        private ViewState AcquireViewState(bool camera, bool counted = false)
         {
             CollectCompletedViews();
             for (int i = 0; ; i++)
@@ -218,12 +219,25 @@ namespace Impostors
 
                 view.Pending = true;
                 view.Camera = camera;
+                view.Counted = counted;
                 view.Sequence = ++_nextViewSequence;
                 return view;
             }
         }
 
-        private void CollectCompletedViews()
+        /// <summary>Collects every renderer's finished views, waiting for the ones Unity has already drawn.</summary>
+        internal static void CollectAllCompletedViews()
+        {
+            foreach (ImpostorWorldRenderer renderer in LiveRenderers)
+            {
+                if (!renderer._disposed)
+                {
+                    renderer.CollectCompletedViews(true);
+                }
+            }
+        }
+
+        private void CollectCompletedViews(bool wait = false)
         {
             bool pending = false;
             foreach (ViewState view in _views)
@@ -231,6 +245,11 @@ namespace Impostors
                 if (view is not { Pending: true })
                 {
                     continue;
+                }
+
+                if (wait)
+                {
+                    view.Handle.Complete();
                 }
 
                 if (!view.Handle.IsCompleted)
@@ -245,6 +264,11 @@ namespace Impostors
                 {
                     _statistics = view.Scratch.Statistics[0];
                     _publishedViewSequence = view.Sequence;
+                }
+
+                if (view.Counted)
+                {
+                    ImpostorProfilerCounters.Add(view.Scratch.Statistics[0]);
                 }
 
                 view.Pending = false;
@@ -359,6 +383,7 @@ namespace Impostors
             public ulong Sequence;
             public bool Pending;
             public bool Camera;
+            public bool Counted;
 
             public void Dispose()
             {

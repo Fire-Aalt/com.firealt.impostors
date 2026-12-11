@@ -32,7 +32,8 @@ namespace Impostors
             Primed,
         }
 
-        private static bool R32Renderable => SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Render);
+        private static bool OwnerIdsSupported => SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, GraphicsFormatUsage.Render)
+            && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt, GraphicsFormatUsage.Render);
 
         /// <summary>Whether URP's prepass renders straight into a depth-format camera depth texture the package can extend.</summary>
         private static bool CanOwnPrepass(RenderGraph graph, UniversalResourceData resources)
@@ -44,20 +45,14 @@ namespace Impostors
 
             // URP gives the depth texture a depth format only when its forward prepass draws into it directly
             // (no deferred, no depth priming, no copy), unless the platform cannot render to R32_SFloat at all.
-            return R32Renderable && GraphicsFormatUtility.IsDepthFormat(graph.GetTextureDesc(resources.cameraDepthTexture).format);
+            return OwnerIdsSupported && GraphicsFormatUtility.IsDepthFormat(graph.GetTextureDesc(resources.cameraDepthTexture).format);
         }
 
         /// <summary>Whether impostor depth can be added to a primed depth attachment and copied on to the depth texture.</summary>
         private static bool CanOwnPrimedPrepass(RenderGraph graph, UniversalResourceData resources)
         {
-            return !resources.isActiveTargetBackBuffer && resources.activeDepthTexture.IsValid() && R32Renderable
+            return !resources.isActiveTargetBackBuffer && resources.activeDepthTexture.IsValid() && OwnerIdsSupported
                 && GraphicsFormatUtility.IsDepthFormat(graph.GetTextureDesc(resources.activeDepthTexture).format);
-        }
-
-        private static bool HasStencil(RenderGraph graph, UniversalResourceData resources)
-        {
-            return !resources.isActiveTargetBackBuffer && resources.activeDepthTexture.IsValid()
-                && GraphicsFormatUtility.IsStencilFormat(graph.GetTextureDesc(resources.activeDepthTexture).format);
         }
 
         /// <summary>Whether URP primes the depth attachment for this camera. Valid from its prepass events on.</summary>
@@ -85,7 +80,7 @@ namespace Impostors
 
         /// <summary>
         /// Predicts URP's priming decision, which it makes after the render passes are added, so the depth texture can be
-        /// requested early enough. A false positive costs a depth copy; a false negative keeps the unprimed shading.
+        /// requested early enough. A false positive costs a depth copy; a false negative reads stale depth.
         /// </summary>
         private static bool MayPrime(ScriptableRenderer renderer, in CameraData camera)
         {
@@ -104,69 +99,54 @@ namespace Impostors
         {
             private const string PASS_NAME = "Impostors Prepass Handoff";
 
-            private static bool _stencilWarningLogged;
-
-            private bool _ownDepth;
-            private bool _offscreen;
-            private int _stencilBit;
+            private bool _ownerIds;
+            private bool _culledOwned;
             private bool _farThinning;
 
             public PrepassOwnership Owned { get; private set; }
 
+            /// <summary>
+            /// Whether impostors shade in the feature's passes. A camera's first frame still culled them for URP's opaque pass.
+            /// </summary>
+            public bool ShadesOwned { get; private set; }
+
             /// <summary>Whether impostors draw normals when URP's prepass writes the normals texture.</summary>
             public bool DrawNormals { get; private set; }
 
-            /// <summary>Whether impostors are shaded into the offscreen buffer for this camera.</summary>
-            public bool OffscreenActive { get; private set; }
-
-            /// <summary>Whether the offscreen buffer is composited through the primed stencil mask.</summary>
-            public bool PrimedComposite { get; private set; }
-
-            public void Setup(bool ownDepth, bool mayPrime, bool offscreen, int stencilBit, bool farThinning, bool drawNormals)
+            public void Setup(bool ownerIds, bool culledOwned, bool farThinning, bool drawNormals)
             {
                 DrawNormals = drawNormals;
                 _farThinning = farThinning;
-                _ownDepth = ownDepth;
-                _offscreen = offscreen;
-                _stencilBit = stencilBit;
-                // Primed forward impostors read the depth texture in URP's opaque pass, so its copy must follow the prepass.
-                ConfigureInput(mayPrime ? ScriptableRenderPassInput.Depth : ScriptableRenderPassInput.None);
+                _ownerIds = ownerIds;
+                _culledOwned = culledOwned;
+                // Owner IDs are written on top of URP's prepass. Requested this early, scene depth makes URP run one for every
+                // camera, and gives primed cameras their depth copy before the opaques. A camera drawing straight to the
+                // back buffer has no depth attachment the impostor passes can share.
+                ConfigureInput(ScriptableRenderPassInput.Depth);
+                requiresIntermediateTexture = ownerIds;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
                 var resources = frameData.Get<UniversalResourceData>();
-                bool primed = IsPrimed(frameData.Get<UniversalCameraData>()) && resources.cameraDepthTexture.IsValid();
-                Owned = !_ownDepth ? PrepassOwnership.None
+                var camera = frameData.Get<UniversalCameraData>();
+                bool primed = IsPrimed(camera) && resources.cameraDepthTexture.IsValid();
+                // XR renders into texture arrays, which the owner IDs don't cover.
+                Owned = !_ownerIds || camera.xr.enabled ? PrepassOwnership.None
                     : primed ? CanOwnPrimedPrepass(graph, resources) ? PrepassOwnership.Primed : PrepassOwnership.None
                     : CanOwnPrepass(graph, resources) ? PrepassOwnership.Classic : PrepassOwnership.None;
 
-                OffscreenActive = _offscreen;
-                PrimedComposite = _offscreen && primed && HasStencil(graph, resources);
-                if (_offscreen && primed && !PrimedComposite)
-                {
-                    OffscreenActive = false;
-                    if (!_stencilWarningLogged)
-                    {
-                        _stencilWarningLogged = true;
-                        Debug.LogWarning("Impostors: Render Scale below 1 needs a depth attachment with stencil while URP primes "
-                            + "depth, so impostors render at native resolution. Use a depth-stencil Depth Attachment Format.");
-                    }
-                }
-
-                // Material pass state is read when URP builds its renderer lists, after this camera's passes are recorded.
-                ImpostorWorldRenderer.SetOffscreenShading(OffscreenActive);
+                ShadesOwned = Owned != PrepassOwnership.None && _culledOwned;
                 // While this feature draws impostor depth, URP's prepass would only transform every impostor vertex for
                 // the shader to discard it, a whole extra geometry pass. The camera's next culling leaves impostors out.
-                RecordPrepassOwner(frameData.Get<UniversalCameraData>().camera, Owned != PrepassOwnership.None);
-                ImpostorWorldRenderer.SetPrimedStencilBit(PrimedComposite ? _stencilBit : 0);
+                RecordOwner(camera.camera, Owned != PrepassOwnership.None);
 
                 using IUnsafeRenderGraphBuilder builder = graph.AddUnsafePass(PASS_NAME, out HandoffData data);
                 data.Owned = Owned != PrepassOwnership.None ? 1 : 0;
                 data.Primed = primed ? 1 : 0;
-                data.AlphaToMask = frameData.Get<UniversalCameraData>().cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0;
+                data.AlphaToMask = camera.cameraTargetDescriptor.msaaSamples > 1 ? 1 : 0;
                 // Game cameras only: the Scene View and previews always show every tree.
-                data.FarThinning = _farThinning && frameData.Get<UniversalCameraData>().cameraType == CameraType.Game ? 1 : 0;
+                data.FarThinning = _farThinning && camera.cameraType == CameraType.Game ? 1 : 0;
                 data.FlatNormals = DrawNormals ? 0 : 1;
                 builder.AllowGlobalStateModification(true);
                 builder.AllowPassCulling(false);
@@ -205,9 +185,9 @@ namespace Impostors
             private const string REFRESH_PASS_NAME = "Impostors Refresh Depth Texture";
             private const string DRAW_PASS_NAME = "Impostors Depth";
             private const string OPAQUE_DEPTH_NAME = "_ImpostorOpaqueDepth";
-            private const int COPY_SHADER_PASS = 1;
-            private const int COPY_BITS_SHADER_PASS = 4;
+            // The software depth image's random-access slot follows the colour attachments, as its shader register does.
             private const int DEPTH_IMAGE_SLOT = 1;
+            private const int DEPTH_IMAGE_SLOT_WITH_NORMALS = 2;
             private static GlobalKeyword _depthImageKeyword;
             private static GlobalKeyword _ownerIdKeyword;
             private static bool _depthImageKeywordCreated;
@@ -231,22 +211,24 @@ namespace Impostors
             private PrepassHandoffPass _handoff;
             private Material _copy;
             private ComputeShader _occlusion;
-            private bool _ownerIds;
 
-            /// <summary>Whether this camera's primed impostors shade in <see cref="OwnedForwardPass"/>.</summary>
-            public bool OwnedForward { get; private set; }
+            /// <summary>
+            /// The tree that won each pixel of this camera's depth pass. Impostors then shade in
+            /// <see cref="OwnedForwardPass"/>. Null where the package can't extend URP's prepass: impostors stay in URP's opaque
+            /// pass there.
+            /// </summary>
+            public TextureHandle Owners { get; private set; }
 
-            public void Setup(PrepassHandoffPass handoff, Material copy, ComputeShader occlusion, bool ownerIds)
+            public void Setup(PrepassHandoffPass handoff, Material copy, ComputeShader occlusion)
             {
                 _handoff = handoff;
                 _copy = copy;
                 _occlusion = occlusion;
-                _ownerIds = ownerIds;
             }
 
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frameData)
             {
-                OwnedForward = false;
+                Owners = TextureHandle.nullHandle;
                 if (_handoff.Owned == PrepassOwnership.None)
                 {
                     return;
@@ -263,10 +245,9 @@ namespace Impostors
                 // disabled, impostors draw their depth-only pass and leave it as the opaques wrote it.
                 TextureHandle normals = resources.cameraNormalsTexture;
                 bool writeNormals = normals.IsValid() && _handoff.DrawNormals;
-                // The software early depth test needs random-access 32-bit integer images; XR's texture arrays keep the
+                // The software early depth test needs random-access 32-bit integer images. Other devices test against the
                 // copied opaque depth instead.
-                bool image = !camera.xr.enabled && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt,
-                    GraphicsFormatUsage.LoadStore);
+                bool image = SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt, GraphicsFormatUsage.LoadStore);
                 if (!_depthImageKeywordCreated)
                 {
                     _depthImageKeywordCreated = true;
@@ -274,26 +255,15 @@ namespace Impostors
                     _ownerIdKeyword = GlobalKeyword.Create(ImpostorShaderKeywords.OWNER_ID);
                 }
 
-                // Owner IDs serve primed impostors only, which shade at camera resolution. They take colour attachment 0, so
-                // they are left out while impostors draw normals there; the software depth image keeps random-access slot 1.
-                TextureHandle owners = TextureHandle.nullHandle;
-                TextureDesc depthDescriptor = graph.GetTextureDesc(depth);
-                if (_ownerIds && primed && image && !writeNormals && depthDescriptor.msaaSamples == MSAASamples.None
-                    && SystemInfo.IsFormatSupported(GraphicsFormat.R32_UInt, GraphicsFormatUsage.Render))
-                {
-                    TextureDesc ownerDescriptor = depthDescriptor;
-                    ownerDescriptor.name = OWNER_ID_NAME;
-                    ownerDescriptor.format = GraphicsFormat.R32_UInt;
-                    ownerDescriptor.bindTextureMS = false;
-                    ownerDescriptor.clearBuffer = true;
-                    ownerDescriptor.clearColor = Color.clear;
-                    ownerDescriptor.filterMode = FilterMode.Point;
-                    owners = graph.CreateTexture(ownerDescriptor);
-                }
-
-                // Read when URP builds its renderer lists, after this camera's passes are recorded.
-                OwnedForward = owners.IsValid();
-                ImpostorWorldRenderer.SetOwnedForwardShading(OwnedForward);
+                // Both depth targets are single sample: URP only primes cameras without MSAA, and its depth texture never has it.
+                TextureDesc ownerDescriptor = graph.GetTextureDesc(depth);
+                ownerDescriptor.name = OWNER_ID_NAME;
+                ownerDescriptor.format = GraphicsFormat.R32_UInt;
+                ownerDescriptor.bindTextureMS = false;
+                ownerDescriptor.clearBuffer = true;
+                ownerDescriptor.clearColor = Color.clear;
+                ownerDescriptor.filterMode = FilterMode.Point;
+                Owners = graph.CreateTexture(ownerDescriptor);
 
                 TextureHandle opaqueDepth = TextureHandle.nullHandle;
                 if (!primed || image)
@@ -326,7 +296,7 @@ namespace Impostors
                 }
 
                 AddDrawPass(graph, new RendererListParams(rendering.cullResults, drawing, filtering), depth,
-                    writeNormals ? normals : owners, testDepth, !primed, image, owners.IsValid());
+                    writeNormals ? normals : TextureHandle.nullHandle, Owners, testDepth, !primed, image);
 
                 if (primed)
                 {
@@ -402,7 +372,7 @@ namespace Impostors
                     out CopyData copy);
                 copy.Source = depth;
                 copy.Material = _copy;
-                copy.ShaderPass = bits ? COPY_BITS_SHADER_PASS : COPY_SHADER_PASS;
+                copy.ShaderPass = bits ? DepthShaderPasses.COPY_DEPTH_BITS : DepthShaderPasses.COPY_DEPTH;
                 builder.UseTexture(depth);
                 builder.SetRenderAttachment(target, 0);
                 if (depthTexture)
@@ -415,31 +385,32 @@ namespace Impostors
                     Blitter.BlitTexture(context.cmd, pass.Source, new Vector4(1, 1, 0, 0), pass.Material, pass.ShaderPass));
             }
 
-            /// <param name="color">Normals, or the owner IDs when <paramref name="owners"/> is set.</param>
             private static void AddDrawPass(RenderGraph graph, RendererListParams parameters, TextureHandle depth,
-                TextureHandle color, TextureHandle opaqueDepth, bool depthIsTexture, bool image, bool owners)
+                TextureHandle normals, TextureHandle owners, TextureHandle opaqueDepth, bool depthIsTexture, bool image)
             {
                 using IRasterRenderGraphBuilder builder = graph.AddRasterRenderPass(DRAW_PASS_NAME, out DrawData draw);
                 draw.Renderers = graph.CreateRendererList(parameters);
                 draw.OpaqueDepth = opaqueDepth;
                 draw.Image = image;
-                draw.Owners = owners;
                 builder.UseRendererList(draw.Renderers);
                 if (image)
                 {
-                    builder.SetRandomAccessAttachment(opaqueDepth, DEPTH_IMAGE_SLOT, AccessFlags.ReadWrite);
+                    builder.SetRandomAccessAttachment(opaqueDepth,
+                        normals.IsValid() ? DEPTH_IMAGE_SLOT_WITH_NORMALS : DEPTH_IMAGE_SLOT, AccessFlags.ReadWrite);
                 }
                 else
                 {
                     builder.UseTexture(opaqueDepth);
                 }
 
-                if (color.IsValid())
+                if (normals.IsValid())
                 {
-                    builder.SetRenderAttachment(color, 0);
-                    builder.SetGlobalTextureAfterPass(color, owners ? OwnerId : CameraNormalsTexture);
+                    builder.SetRenderAttachment(normals, 0);
+                    builder.SetGlobalTextureAfterPass(normals, CameraNormalsTexture);
                 }
 
+                builder.SetRenderAttachment(owners, normals.IsValid() ? 1 : 0);
+                builder.SetGlobalTextureAfterPass(owners, OwnerId);
                 builder.SetRenderAttachmentDepth(depth);
                 if (depthIsTexture)
                 {
@@ -458,7 +429,7 @@ namespace Impostors
 
                     cmd.SetKeyword(_depthImageKeyword, pass.Image);
                     // Stays enabled through URP's opaque pass, which reads the IDs; the scene depth reset disables it.
-                    cmd.SetKeyword(_ownerIdKeyword, pass.Owners);
+                    cmd.SetKeyword(_ownerIdKeyword, true);
                     cmd.DrawRendererList(pass.Renderers);
                     cmd.SetKeyword(_depthImageKeyword, false);
                     cmd.SetGlobalFloat(OwnsPrepass, 0);
@@ -495,10 +466,17 @@ namespace Impostors
                 public RendererListHandle Renderers;
                 public TextureHandle OpaqueDepth;
                 public bool Image;
-                public bool Owners;
             }
         }
     
+        /// <summary>Pass indices of the ImpostorDepth shader.</summary>
+        private static class DepthShaderPasses
+        {
+            public const int COPY_DEPTH = 0;
+            public const int COPY_DEPTH_BITS = 1;
+            public const int FILL_DEPTH = 2;
+        }
+
         /// <summary>Ends the window in which forward impostors may test against the camera depth texture or match primed depth.</summary>
         [NoAutoStaticsCleanup]
         private sealed class SceneDepthResetPass : ScriptableRenderPass

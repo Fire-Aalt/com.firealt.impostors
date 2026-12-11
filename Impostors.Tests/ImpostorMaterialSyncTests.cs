@@ -46,9 +46,9 @@ namespace Impostors.Tests
         }
 
         [Test]
-        public void FadingImpostorsStayNativeWhenOtherImpostorsShadeOffscreen()
+        public void FadingImpostorsStayInUrpsPassWhenOtherImpostorsShadeOwnedPixels()
         {
-            MethodInfo setOffscreen = typeof(ImpostorWorldRenderer).GetMethod("SetOffscreenShading", BindingFlags.NonPublic | BindingFlags.Static);
+            MethodInfo setOwned = typeof(ImpostorWorldRenderer).GetMethod("SetOwnedForwardShading", BindingFlags.NonPublic | BindingFlags.Static);
             var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
             Mesh mesh = Object.Instantiate(cube.GetComponent<MeshFilter>().sharedMesh);
             Object.DestroyImmediate(cube);
@@ -64,32 +64,39 @@ namespace Impostors.Tests
                     Parts = new[] { new ImpostorLodPart { Mesh = mesh, Material = meshMaterial } }
                 } }
             };
+            // The last camera rendered leaves its passes on until the next one starts.
+            setOwned.Invoke(null, new object[] { false });
             var renderer = new ImpostorWorldRenderer();
             try
             {
                 renderer.SetData(new ImpostorRenderData(new[] { definition }, new[] { new ImpostorInstance { Scale = 1 } }));
                 Material[] live = Resources.FindObjectsOfTypeAll<Material>().Where(m => m != source && m.name == source.name).ToArray();
                 Assert.That(live, Has.Length.EqualTo(TierCount(definition) + 1), "Fading impostors need their own material.");
-                Material fading = live.Single(m => !m.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE));
-                Material[] steady = live.Where(m => m != fading).ToArray();
+                foreach (Material material in live)
+                {
+                    Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.True);
+                    Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.OWNED_FORWARD_LIGHT_MODE), Is.False);
+                }
 
-                setOffscreen.Invoke(null, new object[] { true });
+                setOwned.Invoke(null, new object[] { true });
+                Material fading = live.Single(m => !m.GetShaderPassEnabled(ImpostorShaderPasses.OWNED_FORWARD_LIGHT_MODE));
+                Material[] steady = live.Where(m => m != fading).ToArray();
                 Assert.That(fading.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.True);
                 foreach (Material material in steady)
                 {
                     Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.False);
-                    Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE), Is.True);
+                    Assert.That(material.GetShaderPassEnabled(ImpostorShaderPasses.OWNED_FORWARD_LIGHT_MODE), Is.True);
                 }
 
                 source.SetFloat(ImpostorShaderProperties.SelfShadowStrength, .25f);
                 Assert.That(renderer.RefreshMaterialProperties(), Is.True);
                 Assert.That(fading.GetFloat(ImpostorShaderProperties.SelfShadowStrength), Is.EqualTo(.25f));
                 Assert.That(fading.GetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE), Is.True);
-                Assert.That(fading.GetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE), Is.False);
+                Assert.That(fading.GetShaderPassEnabled(ImpostorShaderPasses.OWNED_FORWARD_LIGHT_MODE), Is.False);
             }
             finally
             {
-                setOffscreen.Invoke(null, new object[] { false });
+                setOwned.Invoke(null, new object[] { false });
                 renderer.Dispose();
                 Object.DestroyImmediate(source);
                 Object.DestroyImmediate(definition);

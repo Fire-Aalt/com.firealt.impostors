@@ -87,7 +87,8 @@ namespace Impostors
 #else
             NativeArray<ArchetypeChunk> chunks = GatherInstanceChunks(_entityQuery, Allocator.TempJob);
 #endif
-            ViewState view = AcquireViewState(context.viewType == BatchCullingViewType.Camera);
+            ViewState view = AcquireViewState(context.viewType == BatchCullingViewType.Camera,
+                ImpostorProfilerCounters.Counts(context.viewType));
             CullingViewScratch scratch = view.Scratch ??= new CullingViewScratch(chunks.Length);
             scratch.Prepare(chunks.Length * ChunkVisibilityMask.CAPACITY, _lods.Length, _hasFades, splitCount,
                 CountPlanePackets(context, splitCount));

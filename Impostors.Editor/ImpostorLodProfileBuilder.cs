@@ -163,7 +163,11 @@ namespace Impostors.Editor
                 for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
                 {
                     Material material = GetMaterial(sourceMaterials[submesh], level, folder, materials, track);
-                    parts.Add(new ImpostorLodPart { Mesh = mesh, Material = material, SubmeshIndex = submesh });
+                    parts.Add(new ImpostorLodPart
+                    {
+                        Mesh = mesh, Material = material, SubmeshIndex = submesh,
+                        VertexCount = (int)ImpostorMeshCounts.Vertices(mesh, submesh),
+                    });
                 }
             }
 

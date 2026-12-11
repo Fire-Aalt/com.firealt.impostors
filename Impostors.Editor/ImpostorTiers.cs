@@ -202,6 +202,41 @@ namespace Impostors.Editor
         }
 
         /// <summary>
+        /// Counts the vertices of mesh LOD parts baked before parts stored them. Players can't read the index data of
+        /// meshes without Read/Write, so the profiler counters need the count from the Editor.
+        /// </summary>
+        public static void CountPartVertices(ImpostorDefinition definition)
+        {
+            ImpostorMeshLod[] levels = definition.LodData?.MeshLevels;
+            if (levels == null)
+            {
+                return;
+            }
+
+            bool changed = false;
+            foreach (ImpostorMeshLod level in levels)
+            {
+                for (int i = 0; i < (level.Parts?.Length ?? 0); i++)
+                {
+                    ImpostorLodPart part = level.Parts[i];
+                    if (part.VertexCount > 0 || !part.Mesh)
+                    {
+                        continue;
+                    }
+
+                    part.VertexCount = (int)ImpostorMeshCounts.Vertices(part.Mesh, part.SubmeshIndex);
+                    level.Parts[i] = part;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                EditorUtility.SetDirty(definition);
+            }
+        }
+
+        /// <summary>
         /// Builds keep only the shader variants their materials use, so every impostor needs its tier materials, with
         /// keywords that match its impostor material. Strip rows need a GPU to rebake and are only reported here.
         /// </summary>
@@ -220,6 +255,7 @@ namespace Impostors.Editor
                     }
 
                     EnsureMaterials(definition);
+                    CountPartVertices(definition);
                     AssetDatabase.SaveAssetIfDirty(definition);
                     if (definition.TierScreenHeights != Heights(impostor) || !definition.HasStrips)
                     {

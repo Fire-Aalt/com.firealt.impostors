@@ -8,6 +8,12 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Profiler › Impostors** module and Render-category counters for what impostor renderers draw for Game cameras and
+  their shadow passes: *Mesh LOD Triangles*, *Mesh LOD Vertices*, *Impostor LOD Triangles*, *Impostor LOD Vertices*,
+  *Mesh LOD Instances* and *High*, *Medium* and *Low LOD Impostor Instances*. The Statistics window can't count
+  indirect draws, whose instance counts stay on the GPU; culling knows them, so the counters are exact for the
+  submitted geometry, once per shadow split. Scene view, preview and picking views are left out. Development Players can read them with
+  `ProfilerRecorder`. The package now lists `com.unity.profiling.core` as a dependency.
 - **Impostor › Impostor tiers.** A bar like a `LODGroup`'s splits the impostor's range into High, Medium and Low (quad)
   tiers at **Medium below** and **Low (quad) below** (5% and 1.2% of screen height by default). Each tier draws its
   own strip rows (up to 8, 4 and 1) with its own material: High keeps parallax and three blended views; Medium drops
@@ -28,16 +34,18 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   impostors render into shadow maps; they still cast only when every LOD renderer does. Pit benchmark at base clocks
   with both off, impostor shading: 7.5 -> 7.0 ms at the bottom and 10.9 -> 9.9 ms at 800 m. Screenshots of both views
   match, as no shadow map reaches the impostors there; casting showed no measurable GPU cost.
-- **Impostors Renderer Feature › Owner Ids**, on by default. The impostor depth pass also writes which tree won each
-  pixel (a visibility buffer, after Burns and Hunt 2013), and primed impostors then shade in the feature's own pass
+- **Owner IDs.** The impostor depth pass also writes which tree won each
+  pixel (a visibility buffer, after Burns and Hunt 2013), and impostors then shade in the feature's own pass
   after URP's opaque pass. That pass tests Less Equal against the final depth and exports no depth, so the hardware
   rejects every proxy behind the visible surface before shading; the owner IDs keep only the pixels each tree won.
   Under URP's primed Equal test every proxy fragment ran the shader, and every tree whose strip covered a pixel
   reconstructed it fully before failing the depth match. Pit benchmark at base clocks, impostor shading: 16.9 -> 8.6 ms
   at the bottom and 19.0 -> 11.0 ms at 800 m; the depth pass is unchanged. Where two trees' surfaces tie within the
-  depth tolerance (about 0.1% of pixels), the pixel now always shows the depth pass's winner. Needs Occluded Depth
-  Rejection, Render Scale 1, a single-sample depth buffer and Impostor Normals Mode Disabled; crossfading impostors
-  stay in URP's opaque pass.
+  depth tolerance (about 0.1% of pixels), the pixel now always shows the depth pass's winner. This is the only
+  shading path of Game and Scene View cameras, with or without depth priming, camera MSAA or impostor
+  normals. Where URP doesn't prime depth, a full-screen pass first brings impostor depth into the camera's depth
+  attachment. Crossfading impostors stay in URP's opaque pass, as do impostors in XR, with
+  deferred rendering, and on devices that can't render to 32-bit integers.
 - **Impostors Renderer Feature › Impostor Normals Mode**, *Disabled* by default. Disabled impostors write depth only:
   effects that need normals, such as SSAO, are not visible at the distances impostors are usually used at. *Auto*
   draws impostor normals whenever URP's prepass writes the normals texture. Where URP's own prepass draws impostors,
@@ -169,6 +177,13 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Removed
 
+- **Impostors Renderer Feature › Render Scale**, **Sharpness** and **Buffer Msaa**, with the offscreen buffer, its
+  composite, the silhouette pass after the skybox and the stencil mask. Since owner IDs each pixel shades one tree, so
+  a smaller buffer saved too little to be worth its quality, above all in forests of trees a few pixels
+  wide. Impostors always shade at the camera's resolution; URP's own render scale still applies to the whole camera.
+- **Impostors Renderer Feature › Owner Ids**, **Occluded Depth Rejection** and **Primed Stencil Bit**. Owner IDs are
+  always used. Cameras without a depth prepass now get one. Camera MSAA no longer smooths impostor silhouettes, except those
+  of trees crossfading with a mesh LOD.
 - **Impostor Bake Settings › Optimization Flags › Compact Depth**. Every bake now stores depth at half resolution in a
   BC4 array, a sixteenth of the full-resolution R16 array's memory. Settings that had the flag cleared drop it on load
   and bake compact depth from then on; existing bakes keep their depth array until they are rebaked.
@@ -178,6 +193,8 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Cameras whose renderer has no active Impostors Renderer Feature could lose their impostors after a camera that has one
+  rendered. Every camera now starts with impostors in URP's own passes.
 - Depth refinement rebuilt the depth array at full resolution in R16, even for a bake with compact depth. It now
   writes the same half-resolution BC4 chain as a bake.
 - The Editor no longer hangs on Vulkan when it loses and regains focus or zooms the Scene view over a large forest.
@@ -188,29 +205,19 @@ and the package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   by all views of a renderer; a pass that needs more than the frame locked gets a new buffer, which nothing can be
   pending on. Main-thread upload time fell slightly (0.83 instead of 0.92 ms in the pit), and the pools hold 2-8 MiB.
 - Distant forests no longer render as a sky-coloured checkerboard. Hardware alpha-to-coverage dithers on single-sample
-  targets and gives overlapping trees the same samples, so impostors looked see-through. Depth passes now clip, the
-  offscreen composite blends premultiplied on single-sample camera targets, and the colour passes write their own
-  per-instance decorrelated `SV_Coverage` mask instead of `AlphaToMask On`.
+  targets and gives overlapping trees the same samples, so impostors looked see-through. Depth passes now clip,
+  and the colour passes write their own per-instance decorrelated `SV_Coverage` mask instead of `AlphaToMask On`.
 - Forests of trees one or two pixels tall kept only about half their canopy and looked see-through in every pass,
   shadows included. Their alpha came from the 2×2 and 1×1 mips, which cannot hold a partial silhouette at a 0.5 cutoff;
   coverage, and the depth it is tested with, now read no coarser mip than one where a frame spans 16 texels. On the
   Valley benchmark seen from 6 km the native-resolution forest went from 54% to 16% sky, against 17.5% up close.
-- With **Render Scale** below 1 on a single-sample camera, the uncovered part of silhouette pixels showed the camera's
-  clear colour instead of the sky, which streaked distant forests grey. The composite wrote their depth before URP drew
-  the skybox. Fully covered pixels are still composited with the opaques; silhouette pixels now blend in a second pass
-  after the skybox. On MSAA camera targets the composite also no longer darkens silhouettes by applying coverage twice.
-- With **Buffer MSAA**, distant trees lost more coverage the more samples the buffer had. Sharpened coverage spread
-  across `fwidth`, which reaches 2 on one-pixel trees, and pixels whose centre missed a tiny proxy dropped the samples
-  it covered. The coverage ramp is now limited, and such pixels aim their view ray at the centroid of their covered
-  samples (not on Metal, GLES or WebGPU).
 - Players drew every impostor with the High hull, and grouped instances with the default spatial cell size, whatever
   the renderer feature said. The ECS system creates renderers before URP creates the feature, so renderers now read
   the active pipeline's feature settings themselves, and changing **Hull Detail** rebuilds live renderers.
 
 - The impostor shader no longer keeps per-view state in local arrays. They compiled to indexable temps, which
   Vulkan drivers placed in scratch memory, making every impostor fragment roughly 15 times more expensive in all passes.
-- **Impostors Offscreen Shade** skips quads hidden behind the scene depth instead of shading every impostor behind walls.
-- Forward impostor shading, native or offscreen, skips quads behind the prepass depth and discards reconstructed
+- Forward impostor shading skips quads behind the prepass depth and discards reconstructed
   surfaces that lie behind it before lighting, so overlapping impostors no longer pay for PBR, self-shadowing and
   the additional-light loop of every hidden layer.
 

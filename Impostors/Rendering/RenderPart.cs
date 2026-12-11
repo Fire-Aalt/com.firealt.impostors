@@ -19,5 +19,9 @@ namespace Impostors
         public uint IndexStart;
         public uint BaseVertex;
         public MeshTopology Topology;
+
+        // Geometry of one draw of the part, for the profiler counters (ImpostorMeshCounts).
+        public uint VertexCount;
+        public uint Triangles;
     }
 }

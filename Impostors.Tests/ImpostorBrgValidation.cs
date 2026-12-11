@@ -401,7 +401,8 @@ namespace Impostors.Editor
 
                     string shader = (string)eventDataType.GetField(M_REAL_SHADER_NAME).GetValue(eventData);
                     string pass = (string)eventDataType.GetField(M_PASS_NAME).GetValue(eventData);
-                    if (shader != ImpostorShaderNames.HEMI_OCTAHEDRAL || pass != ImpostorShaderPasses.FORWARD_LIT)
+                    if (shader != ImpostorShaderNames.HEMI_OCTAHEDRAL
+                        || pass is not (ImpostorShaderPasses.FORWARD_LIT or ImpostorShaderPasses.FORWARD_OWNED))
                     {
                         continue;
                     }

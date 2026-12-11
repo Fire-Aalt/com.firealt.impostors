@@ -263,9 +263,18 @@ shading then skips every realtime shadow lookup and keeps only the baked self-sh
 The **Impostor** component's **Cast shadows** decides whether impostors render into shadow maps.
 Mixed lighting, shadowmasks, APV and lightmaps are not supported.
 
-With **Render Scale** below 1, impostors are shaded into a smaller antialiased buffer and composited.
-The feature's depth pass then also writes a key per tree (**Visibility Keys**).
-The shade skips pixels that other trees own before reconstructing them, so hidden trees cost almost nothing to shade.
+Unity's Statistics window undercounts impostor triangles and vertices, because indirect draws keep their instance
+counts on the GPU. The Profiler's **Impostors** module shows what impostor renderers submit for Game cameras and their
+shadow passes: mesh LOD and impostor triangles and vertices, and instances per mesh LOD and impostor tier (`ImpostorProfilerCounters` names
+them for `ProfilerRecorder`).
+
+The renderer feature draws impostor depth after URP's prepass and records which tree owns each pixel. Every tree then
+shades only the pixels it owns, so hidden trees cost almost nothing to shade. The feature requests scene depth, so cameras
+that had no depth prepass get one.
+Impostors always shade straight into the camera target, at its resolution.
+Impostor silhouettes have the camera's resolution and are not smoothed by camera MSAA.
+Impostors stay in URP's opaque pass while they crossfade with a mesh LOD, in XR, with deferred rendering, under Rendering
+Debugger overrides, and on devices that can't render to 32-bit integer targets.
 **Far Thinning Distance** leaves out a stable random share of far trees in Game camera passes.
 It is off by default because thinned trees pop instead of fading.
 Thinning starts no closer than **Far Thinning Height Scale** times the camera's height above a tree (10 by default).

@@ -106,7 +106,7 @@ namespace Impostors
                 }
 
                 AddLevel(ImpostorProxy.SharedStrips(level, definition.StripRowCounts[level]),
-                    definition.StripScreenHeights[level], material, fade);
+                    definition.StripScreenHeights[level], material, fade, tier);
             }
 
             TrackStateMaterials(prototype, materials.ToArray());
@@ -114,16 +114,18 @@ namespace Impostors
             _proxyLevelCounts.Add(lods.Count - first);
             _proxyPrototypes.Add(prototype);
 
-            void AddLevel(Mesh mesh, float transition, Material material, Material fade)
+            void AddLevel(Mesh mesh, float transition, Material material, Material fade, ImpostorTier tier)
             {
+                int part = _registrations.Count;
+                RegisterPart(mesh, material, 0, fade);
                 lods.Add(new RenderLod
                 {
                     Batch = batch,
-                    FirstPart = _registrations.Count,
+                    FirstPart = part,
                     PartCount = 1,
                     TransitionScreenHeight = transition,
-                });
-                RegisterPart(mesh, material, 0, fade);
+                    Representation = (RenderRepresentation)((int)RenderRepresentation.ImpostorHigh + (int)tier),
+                }.WithGeometry(_registrations));
             }
         }
     }

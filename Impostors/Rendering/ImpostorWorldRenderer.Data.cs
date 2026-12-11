@@ -183,7 +183,7 @@ namespace Impostors
                     localBounds.Encapsulate(part.Mesh.bounds);
                     Mesh mesh = GetOwnedMesh(part.Mesh, ownedMeshes);
                     Material material = GetOwnedMaterial(part.Material, ownedMaterials);
-                    RegisterPart(mesh, material, part.SubmeshIndex);
+                    RegisterPart(mesh, material, part.SubmeshIndex, null, part.VertexCount);
                 }
 
                 float fadeStart = FadeStart(profile, level);
@@ -194,7 +194,8 @@ namespace Impostors
                     PartCount = _registrations.Count - firstPart,
                     TransitionScreenHeight = fadeStart,
                     FadeWidth = 1 - meshLevel.TransitionScreenHeight / fadeStart,
-                });
+                    Representation = RenderRepresentation.MeshLod,
+                }.WithGeometry(_registrations));
                 _hasFades |= meshLevel.FadeWidth > 0;
             }
         }
@@ -237,7 +238,8 @@ namespace Impostors
             return Mathf.Lerp(current.TransitionScreenHeight, previous, current.FadeWidth);
         }
 
-        private void RegisterPart(Mesh mesh, Material material, int submesh, Material fadeMaterial = null)
+        /// <param name="vertexCount">The part's counted vertices (<see cref="ImpostorLodPart.VertexCount"/>), or 0 to count them here.</param>
+        private void RegisterPart(Mesh mesh, Material material, int submesh, Material fadeMaterial = null, int vertexCount = 0)
         {
             // Unity converts quads for direct draws only, so an indirect draw would render them wrongly.
             if (mesh.GetTopology(submesh) == MeshTopology.Quads)
@@ -261,6 +263,8 @@ namespace Impostors
                     IndexStart = mesh.GetIndexStart(submesh),
                     BaseVertex = mesh.GetBaseVertex(submesh),
                     Topology = mesh.GetTopology(submesh),
+                    VertexCount = vertexCount > 0 ? (uint)vertexCount : ImpostorMeshCounts.Vertices(mesh, submesh),
+                    Triangles = ImpostorMeshCounts.Triangles(mesh, submesh),
                 });
             }
             catch

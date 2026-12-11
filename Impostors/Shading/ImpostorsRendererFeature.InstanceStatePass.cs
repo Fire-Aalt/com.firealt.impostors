@@ -46,7 +46,7 @@ namespace Impostors
                     CameraPosition = camera.worldSpaceCameraPos,
                     Orthographic = unityCamera.orthographic,
                     CameraBack = -unityCamera.transform.forward,
-                    // Matches the forward passes' detail, which use the native height even when shading at a smaller scale.
+                    // Matches the forward passes' detail.
                     ProjectionScale = Mathf.Abs(camera.GetProjectionMatrix()[1, 1]) * camera.cameraTargetDescriptor.height,
                     // The factor culling selects impostor tiers with, so the Medium tier's detail meets its transitions.
                     LodScale = ImpostorLodSelection.CameraFactor(unityCamera.orthographic, unityCamera.orthographicSize,

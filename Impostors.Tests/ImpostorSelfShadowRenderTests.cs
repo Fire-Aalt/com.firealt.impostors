@@ -59,6 +59,9 @@ namespace Impostors.Tests
                 var target = new RenderTexture(256, 256, 24, RenderTextureFormat.ARGB32);
                 owned.Add(target); target.Create(); camera.targetTexture = target;
                 var pixels = new Texture2D(256, 256, TextureFormat.RGBA32, false, true); owned.Add(pixels);
+                // The shader reimports above can queue an unused-asset sweep that would destroy objects only this
+                // method references while it awaits frames.
+                target.hideFlags = pixels.hideFlags = HideFlags.DontUnloadUnusedAsset;
 
                 for (int prototype = 1; prototype <= 2; prototype++)
                 {

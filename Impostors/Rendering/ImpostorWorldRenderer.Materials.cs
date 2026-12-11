@@ -7,9 +7,7 @@ namespace Impostors
 {
     public sealed unsafe partial class ImpostorWorldRenderer
     {
-        private static bool _offscreenShading;
         private static bool _ownedForwardShading;
-        private static int _primedStencilBit;
 
         private readonly List<MaterialBinding> _materialBindings = new();
 
@@ -43,19 +41,7 @@ namespace Impostors
             return changed;
         }
 
-        /// <summary>Moves impostor forward shading out of URP's opaque pass and into the renderer feature's buffer.</summary>
-        internal static void SetOffscreenShading(bool enabled)
-        {
-            if (_offscreenShading == enabled)
-            {
-                return;
-            }
-
-            _offscreenShading = enabled;
-            ApplyForwardPassStates();
-        }
-
-        /// <summary>Moves impostor forward shading out of URP's opaque pass and into the renderer feature's owned pass.</summary>
+        /// <summary>Moves impostor forward shading out of URP's opaque pass and into the renderer feature's passes, which read owner IDs.</summary>
         internal static void SetOwnedForwardShading(bool enabled)
         {
             if (_ownedForwardShading == enabled)
@@ -64,21 +50,6 @@ namespace Impostors
             }
 
             _ownedForwardShading = enabled;
-            ApplyForwardPassStates();
-        }
-
-        /// <summary>
-        /// Makes impostor depth passes mark the pixels where a steady impostor is the visible surface, so the offscreen
-        /// composite can replace exactly those under depth priming. 0 writes no stencil.
-        /// </summary>
-        internal static void SetPrimedStencilBit(int bit)
-        {
-            if (_primedStencilBit == bit)
-            {
-                return;
-            }
-
-            _primedStencilBit = bit;
             ApplyForwardPassStates();
         }
 
@@ -147,7 +118,7 @@ namespace Impostors
             public int Checksum;
             public float Cutoff;
 
-            /// <summary>Draws crossfading impostors, which stay in URP's opaque pass at every Render Scale.</summary>
+            /// <summary>Draws crossfading impostors, which stay in URP's opaque pass.</summary>
             public bool NativeFade;
             public ImpostorTier Tier;
             public Vector3 FarThinning;
@@ -197,18 +168,14 @@ namespace Impostors
             }
 
             // Crossfade dither must land on the same pixel grid as the mesh LOD it complements, which
-            // is always native, so fading impostors never move into the renderer feature's smaller buffer.
+            // is always native, so fading impostors stay in URP's opaque pass.
             public void ApplyForwardPassState()
             {
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.FORWARD_LIGHT_MODE,
-                    NativeFade || !_offscreenShading && !_ownedForwardShading);
+                    NativeFade || !_ownedForwardShading);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.OWNED_FORWARD_LIGHT_MODE, !NativeFade && _ownedForwardShading);
-                Target.SetShaderPassEnabled(ImpostorShaderPasses.OFFSCREEN_LIGHT_MODE, !NativeFade);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_ONLY_LIGHT_MODE, _urpPrepassDraws);
                 Target.SetShaderPassEnabled(ImpostorShaderPasses.URP_DEPTH_NORMALS_LIGHT_MODE, _urpPrepassDraws);
-                // Fading impostors clear the bit, so a nearer crossfading tree is never covered by the composite.
-                Target.SetFloat(ImpostorShaderProperties.StencilRef, NativeFade ? 0 : _primedStencilBit);
-                Target.SetFloat(ImpostorShaderProperties.StencilWriteMask, _primedStencilBit);
             }
         }
     }

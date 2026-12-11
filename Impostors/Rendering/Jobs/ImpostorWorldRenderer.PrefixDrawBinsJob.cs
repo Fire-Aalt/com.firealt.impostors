@@ -2,6 +2,7 @@ using Unity.Burst;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Jobs;
+using Unity.Mathematics;
 using Unity.Profiling;
 using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
@@ -41,7 +42,7 @@ namespace Impostors
             public void Execute()
             {
                 using ProfilerMarker.AutoScope scope = Marker.Auto();
-                AssignRanges(out int visible, out int commands);
+                AssignRanges(out int visible, out int commands, out ImpostorCullingStatistics geometry);
                 bool indirect = Target->Available && visible <= Target->VisibleCapacity
                     && commands <= Target->ArgumentCapacity && WorkItems.Length <= Target->OperationCapacity;
                 Target->Indirect = indirect;
@@ -49,20 +50,23 @@ namespace Impostors
                 Target->CommandCount = commands;
                 Target->VisibleOutput = visible > 0 ? Allocate<int>(visible) : null;
                 AllocateOutput(indirect, visible, commands);
-                Statistics[0] = SumStatistics(visible, commands);
+                Statistics[0] = SumStatistics(visible, commands, geometry);
             }
 
-            private void AssignRanges(out int visible, out int commands)
+            private void AssignRanges(out int visible, out int commands, out ImpostorCullingStatistics geometry)
             {
                 visible = 0;
                 commands = 0;
+                geometry = default;
                 for (int i = 0; i < Keys.Length; i++)
                 {
                     DrawBinOutput bin = Bins[i];
                     bin.VisibleOffset = visible;
                     bin.CommandOffset = commands;
                     visible += bin.Count;
-                    int parts = Lods[Keys[i].Lod].PartCount;
+                    RenderLod level = Lods[Keys[i].Lod];
+                    CountGeometry(ref geometry, level, bin.Count, Keys[i].Splits);
+                    int parts = level.PartCount;
 #if UNITY_EDITOR
                     // Picking IDs belong to draw commands, so every picked instance gets its own commands.
                     commands += Picking ? bin.Count * parts : parts;
@@ -109,10 +113,42 @@ namespace Impostors
                 }
             }
 
-            private ImpostorCullingStatistics SumStatistics(int visible, int commands)
+            private static void CountGeometry(ref ImpostorCullingStatistics geometry, RenderLod level, int count, ushort splits)
+            {
+                switch (level.Representation)
+                {
+                    case RenderRepresentation.MeshLod: geometry.MeshLodInstances += count; break;
+                    case RenderRepresentation.ImpostorHigh: geometry.HighInstances += count; break;
+                    case RenderRepresentation.ImpostorMedium: geometry.MediumInstances += count; break;
+                    default: geometry.LowInstances += count; break;
+                }
+
+                // A shadow draw renders each instance into every split its mask names.
+                long draws = (long)count * math.max(1, math.countbits((uint)splits));
+                if (level.Representation == RenderRepresentation.MeshLod)
+                {
+                    geometry.MeshLodTriangles += draws * level.Triangles;
+                    geometry.MeshLodVertices += draws * level.Vertices;
+                }
+                else
+                {
+                    geometry.ImpostorTriangles += draws * level.Triangles;
+                    geometry.ImpostorVertices += draws * level.Vertices;
+                }
+            }
+
+            private ImpostorCullingStatistics SumStatistics(int visible, int commands, ImpostorCullingStatistics geometry)
             {
                 var statistics = new ImpostorCullingStatistics
                 {
+                    MeshLodInstances = geometry.MeshLodInstances,
+                    HighInstances = geometry.HighInstances,
+                    MediumInstances = geometry.MediumInstances,
+                    LowInstances = geometry.LowInstances,
+                    MeshLodTriangles = geometry.MeshLodTriangles,
+                    MeshLodVertices = geometry.MeshLodVertices,
+                    ImpostorTriangles = geometry.ImpostorTriangles,
+                    ImpostorVertices = geometry.ImpostorVertices,
                     VisibleEntries = visible,
                     DrawCommands = commands,
                     DrawBins = Keys.Length,

@@ -32,8 +32,6 @@ Shader "Impostors/Hemi Octahedral" {
  _SelfShadowPower("Self-shadow response",Range(0.25,2))=1
  _ShadowReceiverBias("Realtime shadow receiver bias",Range(0,0.2))=0.05
  [HideInInspector] _ImpostorLiveShadows("Casts realtime shadows",Float)=0
- [HideInInspector] _ImpostorStencilRef("Stencil reference",Float)=0
- [HideInInspector] _ImpostorStencilWriteMask("Stencil write mask",Float)=0
  [ToggleOff(_IMPOSTOR_RECEIVE_SHADOWS_OFF)] _ImpostorReceiveShadows("Receive shadows",Float)=1
  [HideInInspector] _ImpostorStateOffset("Instance state offset",Float)=0
  [HideInInspector] _ImpostorFrameTableOffset("Frame table offset",Float)=0
@@ -74,8 +72,8 @@ Shader "Impostors/Hemi Octahedral" {
  #include_with_pragmas "ImpostorForwardPass.hlsl"
  ENDHLSL
  }
- // Drawn by the renderer feature after URP's opaque pass while owner IDs are active. Without per-pixel depth or a written
- // depth, Less Equal against the final depth lets the hardware reject proxies behind the visible surface before shading.
+ // Drawn by the renderer feature after URP's opaque pass, into the camera target or its own buffer. Without per-pixel depth
+ // or a written depth, Less Equal against the final depth lets the hardware reject proxies behind the visible surface before shading.
  Pass {
  AlphaToMask Off ZTest LEqual ZWrite Off
  Name "ForwardOwned" Tags{"LightMode"="ImpostorForwardOwned"}
@@ -84,16 +82,7 @@ Shader "Impostors/Hemi Octahedral" {
  #include_with_pragmas "ImpostorForwardPass.hlsl"
  ENDHLSL
  }
- Pass {
- AlphaToMask Off
- Name "ForwardOffscreen" Tags{"LightMode"="ImpostorForwardOffscreen"}
- HLSLPROGRAM
- #define IMPOSTOR_OFFSCREEN_SHADE
- #include_with_pragmas "ImpostorForwardPass.hlsl"
- ENDHLSL
- }
  Pass {AlphaToMask Off Name "DepthOnly" Tags{"LightMode"="DepthOnly"} ColorMask R
- Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
  #pragma use_dxc vulkan
@@ -111,7 +100,6 @@ Shader "Impostors/Hemi Octahedral" {
  ENDHLSL
  }
  Pass {AlphaToMask Off Name "DepthNormals" Tags{"LightMode"="DepthNormalsOnly"}
- Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
  #pragma use_dxc vulkan
@@ -130,7 +118,6 @@ Shader "Impostors/Hemi Octahedral" {
  ENDHLSL
  }
  Pass {AlphaToMask Off Name "ImpostorDepthOnly" Tags{"LightMode"="ImpostorDepthOnly"} ColorMask R
- Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
  #pragma use_dxc vulkan
@@ -149,7 +136,6 @@ Shader "Impostors/Hemi Octahedral" {
  ENDHLSL
  }
  Pass {AlphaToMask Off Name "ImpostorDepthNormals" Tags{"LightMode"="ImpostorDepthNormals"}
- Stencil{Ref[_ImpostorStencilRef] WriteMask[_ImpostorStencilWriteMask] Comp Always Pass Replace}
  HLSLPROGRAM
  #pragma target 5.0
  #pragma use_dxc vulkan
@@ -161,6 +147,7 @@ Shader "Impostors/Hemi Octahedral" {
  #pragma fragment Frag
  #define IMPOSTOR_PREPASS_TEST
  #pragma multi_compile_fragment _ _IMPOSTOR_DEPTH_IMAGE
+ #pragma multi_compile_fragment _ _IMPOSTOR_OWNER_ID
  #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
  #define IMPOSTOR_NORMALS
  #pragma shader_feature_local _IMPOSTOR_MATERIAL_ADJUSTMENTS
